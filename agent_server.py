@@ -20,10 +20,11 @@ def load_env_file():
         return
     if os.stat(path).st_mode & 0o077:
         print(f"warning: {path} is readable by group/others, chmod 600 it", file=sys.stderr)
-    for line in open(path):
-        k, sep, v = line.strip().partition("=")
-        if sep and k and not k.startswith("#"):
-            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+    with open(path) as f:
+        for line in f:
+            k, sep, v = line.strip().partition("=")
+            if sep and k and not k.startswith("#"):
+                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
     print(f"loaded env file {path}", file=sys.stderr)
 
 
@@ -49,7 +50,8 @@ JOBS, LOCK, SLOTS = {}, threading.Lock(), threading.BoundedSemaphore(CFG["concur
 
 
 def system_prompt():
-    s = open(os.path.join(HERE, "prompts", "system.md")).read()
+    with open(os.path.join(HERE, "prompts", "system.md")) as f:
+        s = f.read()
     for k in ("docx_version", "max_steps", "timeout", "mem_mb"):
         s = s.replace("{" + k + "}", str(CFG[k]))
     return s
@@ -71,7 +73,7 @@ class Anthropic:
         self.system, self.msgs = system, [{"role": "user", "content": user}]
         self.model = model or os.environ.get("LLM_MODEL", "claude-sonnet-5-5")
         self.usage = {"input_tokens": 0, "output_tokens": 0}
-        self.url = os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com") + "/v1/messages"
+        self.url = os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com").rstrip("/") + "/v1/messages"
 
     def next(self):
         body = {"model": self.model, "max_tokens": 16000, "system": self.system, "messages": self.msgs,
@@ -188,8 +190,11 @@ class ClaudeCLI:
         body = "\n\n".join(f"run_python result:\n{t}" for _, t in results)
         self.turns.append(("user", (body + ("\n\n" + note if note else "")).strip()))
 
-    def __del__(self):
+    def close(self):
         shutil.rmtree(getattr(self, "cwd", ""), ignore_errors=True)
+
+    def __del__(self):
+        self.close()
 
 
 MODEL_ALIASES = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}
@@ -222,48 +227,62 @@ def describe_input(job):
         return "(no input document: create a new one)"
     r = sandbox(job, "import json, docxhelpers\nprint(json.dumps(docxhelpers.outline(INPUT_DOCX), ensure_ascii=True))")
     if r["exit_code"] != 0:
-        return "(could not parse input document: " + r["stderr"][-300:] + ")"
-    return r["stdout"].strip().replace("<", "\\u003c")  # JSON-escaped, cannot close the <document> tag
+        out = "(could not parse input document: " + r["stderr"][-300:] + ")"
+    else:
+        out = r["stdout"].strip()
+    return out.replace("<", "\\u003c")  # cannot close the <document> tag
 
 
 def run_job(job):
-    log = job["steps"]
+    llm = None
     with SLOTS:
-        job["status"] = "running"
+        with LOCK:
+            job["status"] = "running"
         try:
             user = (f"Instruction:\n{job['instruction']}\n\n"
                     f"<document>\n{describe_input(job)}\n</document>")
             llm = make_llm(system_prompt(), user, job["instruction"], job.get("model"))
-            job["model"] = getattr(llm, "model", None)
+            with LOCK:
+                job["model"] = getattr(llm, "model", None)
             for step in range(1, CFG["max_steps"] + 1):
                 text, calls = llm.next()
-                job["usage"] = dict(getattr(llm, "usage", {}))
                 entry = {"step": step, "model_text": text[:500], "runs": []}
-                log.append(entry)
+                with LOCK:
+                    job["usage"] = dict(getattr(llm, "usage", {}))
+                    job["steps"].append(entry)
                 if not calls:
                     probs = check_result(job)
                     if not probs:
-                        job["status"], job["summary"] = "done", text[:1000]
+                        with LOCK:
+                            job["status"], job["summary"] = "done", text[:1000]
                         return
                     llm.results([], note=f"output.docx is not ready: {probs}. Fix it with run_python.")
-                    entry["note"] = probs
+                    with LOCK:
+                        entry["note"] = probs
                     continue
                 results = []
                 for call_id, code in calls[:3]:
                     r = sandbox(job, code)
-                    entry["runs"].append({"code": code[:4000], "exit_code": r["exit_code"],
-                                          "timed_out": r["timed_out"], "stdout": r["stdout"][-1000:],
-                                          "stderr": r["stderr"][-1500:], "outputs": r["outputs"]})
+                    run_entry = {"code": code[:4000], "exit_code": r["exit_code"],
+                                 "timed_out": r["timed_out"], "stdout": r["stdout"][-1000:],
+                                 "stderr": r["stderr"][-1500:], "outputs": r["outputs"]}
+                    with LOCK:
+                        entry["runs"].append(run_entry)
                     results.append((call_id, json.dumps({
                         "exit_code": r["exit_code"], "timed_out": r["timed_out"],
                         "stdout": r["stdout"][-3000:], "stderr": r["stderr"][-3000:],
                         "validation": r["outputs"] or "no files in output dir"})))
                 results += [(i, "skipped: max 3 calls per turn") for i, _ in calls[3:]]
                 llm.results(results)
-            job["status"], job["error"] = "failed", f"no valid output after {CFG['max_steps']} steps"
+            with LOCK:
+                job["status"], job["error"] = "failed", f"no valid output after {CFG['max_steps']} steps"
         except Exception as e:
-            job["status"], job["error"] = "failed", f"{type(e).__name__}: {e}"[:1000]
+            with LOCK:
+                job["status"], job["error"] = "failed", f"{type(e).__name__}: {e}"[:1000]
             traceback.print_exc()
+        finally:
+            if llm is not None and hasattr(llm, "close"):
+                llm.close()
 
 
 def check_result(job):
@@ -286,7 +305,7 @@ def janitor():
 
 # ------------------------------------------------------------------ HTTP API
 def parse_upload(ctype, body):
-    if ctype.startswith("multipart/form-data"):
+    if ctype.lower().startswith("multipart/form-data"):
         msg = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(
             b"Content-Type: " + ctype.encode() + b"\r\n\r\n" + body)
         fields = {p.get_param("name", header="content-disposition"): p.get_payload(decode=True)
@@ -324,7 +343,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path != "/jobs" or not self.authed():
             return None if self.path == "/jobs" else self.reply(404, {"error": "not found"})
-        n = int(self.headers.get("content-length") or 0)
+        try:
+            n = int(self.headers.get("content-length") or 0)
+        except ValueError:
+            return self.reply(400, {"error": "invalid content-length"})
         if n <= 0 or n > CFG["max_upload"] * 4 // 3 + 65536:
             return self.reply(413, {"error": "missing or too large body"})
         try:
@@ -339,14 +361,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(413, {"error": "document too large"})
         jid = uuid.uuid4().hex
         d = tempfile.mkdtemp(prefix=f"job-{jid[:8]}-", dir=CFG["data"])
-        os.chmod(d, 0o755)
+        os.chmod(d, 0o755 if os.geteuid() == 0 else 0o700)
         job = {"id": jid, "dir": d, "in": os.path.join(d, "in"), "out": os.path.join(d, "out"),
                "created": time.time(), "status": "queued", "steps": [], "has_input": doc is not None,
                "instruction": instruction, "model": model, "usage": {}}
         os.makedirs(job["in"]); os.makedirs(job["out"])
         if doc is not None:
-            open(os.path.join(job["in"], "input.docx"), "wb").write(doc)
-            probs = sandbox_run.validate_docx(os.path.join(job["in"], "input.docx"))
+            in_path = os.path.join(job["in"], "input.docx")
+            with open(in_path, "wb") as f:
+                f.write(doc)
+            probs = sandbox_run.validate_docx(in_path)
             if probs:
                 shutil.rmtree(d, ignore_errors=True)
                 return self.reply(400, {"error": f"invalid docx: {probs}"})
@@ -356,22 +380,40 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(202, {"id": jid, "status": "queued"})
 
     def do_GET(self):
-        if self.path == "/healthz":
+        path = self.path.split("?")[0]
+        if path in ("/", "/index.html"):
+            ui_path = os.path.join(HERE, "ui", "index.html")
+            if not os.path.isfile(ui_path):
+                return self.reply(404, {"error": "ui not found"})
+            with open(ui_path, "rb") as f:
+                return self.reply(200, raw=f.read(), ctype="text/html; charset=utf-8")
+        if path == "/healthz":
             return self.reply(200, {"ok": True, "provider": CFG["provider"], "max_steps": CFG["max_steps"]})
-        m = re.fullmatch(r"/jobs/([0-9a-f]{32})(/result)?", self.path)
+        m = re.fullmatch(r"/jobs/([0-9a-f]{32})(/result)?", path)
         if not m:
             return self.reply(404, {"error": "not found"})
         if not self.authed():
             return
-        job = JOBS.get(m.group(1))
-        if not job:
-            return self.reply(404, {"error": "no such job"})
-        if m.group(2):
-            if job["status"] != "done":
-                return self.reply(409, {"error": f"job is {job['status']}"})
-            return self.reply(200, raw=open(os.path.join(job["out"], "output.docx"), "rb").read(), ctype=DOCX_MIME)
-        self.reply(200, {k: job.get(k) for k in ("id", "status", "model", "usage", "error", "summary", "steps")}
-                   | {"has_input": job["has_input"], "age_s": int(time.time() - job["created"])})
+        with LOCK:
+            job = JOBS.get(m.group(1))
+            if not job:
+                return self.reply(404, {"error": "no such job"})
+            if m.group(2):
+                if job["status"] != "done":
+                    return self.reply(409, {"error": f"job is {job['status']}"})
+                with open(os.path.join(job["out"], "output.docx"), "rb") as f:
+                    raw = f.read()
+                payload = None
+            else:
+                raw = None
+                payload = json.dumps(
+                    {k: job.get(k) for k in ("id", "status", "model", "usage", "error", "summary", "steps")}
+                    | {"has_input": job["has_input"], "age_s": int(time.time() - job["created"])},
+                    indent=1,
+                ).encode()
+        if raw is not None:
+            return self.reply(200, raw=raw, ctype=DOCX_MIME)
+        self.reply(200, raw=payload)
 
 
 def main():

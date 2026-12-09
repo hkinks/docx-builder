@@ -7,8 +7,8 @@ seccomp-bpf (no sockets, no namespaces/ptrace/mount/bpf/io_uring/keyctl ...),
 wall-clock timeout that kills the whole process group, output validation.
 Stdlib + ctypes only. Linux x86_64 / aarch64. Usage: see README.md.
 """
-import argparse, ctypes, json, os, resource, shutil, signal, struct, subprocess
-import sys, sysconfig, tempfile, threading, time, zipfile
+import argparse, ctypes, json, os, resource, shutil, signal, stat, struct, subprocess
+import sys, sysconfig, tempfile, threading, time, zipfile, zlib
 
 libc = ctypes.CDLL(None, use_errno=True)
 libc.syscall.restype = ctypes.c_long
@@ -82,7 +82,7 @@ DENY = [n for n in NR if n not in ("socket", "socketpair", "clone", "clone3")]
 LD_W_ABS, JEQ, JSET, JGE, RET = 0x20, 0x15, 0x45, 0x35, 0x06
 ALLOW, KILL = 0x7FFF0000, 0x80000000
 ERRNO = lambda e: 0x00050000 | e
-CLONE_NS_MASK = 0x7E020000  # CLONE_NEWNS|NEWCGROUP|NEWUTS|NEWIPC|NEWUSER|NEWPID|NEWNET
+CLONE_NS_MASK = 0x7E020080  # CLONE_NEWNS|NEWCGROUP|NEWUTS|NEWIPC|NEWUSER|NEWPID|NEWNET|NEWTIME
 
 
 def seccomp_program():
@@ -158,21 +158,32 @@ def validate_docx(path, max_unzipped=200 << 20):
     problems = []
     try:
         with zipfile.ZipFile(path) as z:
-            names = z.namelist()
+            infos = z.infolist()
+            names = [i.filename for i in infos]
             if "[Content_Types].xml" not in names:
                 problems.append("missing [Content_Types].xml")
             if any(n.lower().endswith("vbaproject.bin") for n in names):
                 problems.append("contains vbaProject.bin (macros)")
-            if any(n.startswith("/") or ".." in n.split("/") for n in names):
+            if any(n.startswith("/") or "\\" in n or ".." in n.split("/") for n in names):
                 problems.append("unsafe member path")
-            if sum(i.file_size for i in z.infolist()) > max_unzipped:
+            if sum(i.file_size for i in infos) > max_unzipped:
                 problems.append("uncompressed size too large (zip bomb?)")
-            if "[Content_Types].xml" in names and b"macroEnabled" in z.read("[Content_Types].xml"):
-                problems.append("macro-enabled content type")
-            if z.testzip() is not None:
-                problems.append("corrupt member")
-    except zipfile.BadZipFile:
-        problems.append("not a zip file")
+                return problems
+            seen = 0
+            for info in infos:
+                with z.open(info) as member:
+                    buf = bytearray() if info.filename == "[Content_Types].xml" else None
+                    while chunk := member.read(65536):
+                        seen += len(chunk)
+                        if seen > max_unzipped:
+                            problems.append("uncompressed size too large (zip bomb?)")
+                            return problems
+                        if buf is not None:
+                            buf += chunk
+                    if buf is not None and b"macroEnabled" in buf:
+                        problems.append("macro-enabled content type")
+    except (zipfile.BadZipFile, RuntimeError, zlib.error, OSError) as e:
+        problems.append("not a zip file" if isinstance(e, zipfile.BadZipFile) else f"corrupt or unsupported zip: {type(e).__name__}")
     return problems
 
 
@@ -183,9 +194,9 @@ def check_outputs(out_dir, max_total):
             p = os.path.join(root, f)
             st = os.lstat(p)
             rel = os.path.relpath(p, out_dir)
-            if os.path.islink(p) or not (os.path.isfile(p) or os.path.isdir(p)):
+            if not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
                 results.append({"file": rel, "ok": False, "problems": ["not a regular file"]})
-            elif os.path.isfile(p):
+            elif stat.S_ISREG(st.st_mode):
                 total += st.st_size
                 probs = validate_docx(p) if f.lower().endswith(".docx") else []
                 results.append({"file": rel, "ok": not probs, "problems": probs})

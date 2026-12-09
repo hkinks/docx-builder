@@ -42,5 +42,5 @@ network, secrets or files beyond the job's input and output.
 2. Kernel on the target nodes: Landlock ABI >= 4 (6.7) and >= 6 (6.12) add TCP and signal/abstract socket scoping. Older kernels still get filesystem rules (5.13+) and the seccomp socket ban.
 3. Should uploaded documents be scanned (macros, external relationships) before they reach the model? Currently only zip structure and `vbaProject.bin` are checked.
 4. Steps per job are already at the minimum (avg 2.0: one script + DONE) with Haiku; a before/without-helpers baseline was not measured.
-6. The loop always pushes the model to produce output.docx; for impossible requests (image from URL) Haiku first declined, then wrote a placeholder after the nudge. An explicit "cannot do" outcome (status `refused` with the model's reason) would be cleaner.
 5. Retention of job logs: step logs contain model code and document excerpts; TTL 1 h by default.
+6. The loop always pushes the model to produce output.docx; for impossible requests (image from URL) Haiku first declined, then wrote a placeholder after the nudge. An explicit "cannot do" outcome (status `refused` with the model's reason) would be cleaner.

@@ -5,6 +5,7 @@ WORKDIR /app
 COPY sandbox_run.py agent_server.py mock_llm.py test_sandbox.py ./
 COPY sandbox_lib/ sandbox_lib/
 COPY prompts/ prompts/
+COPY ui/ ui/
 COPY tests/ tests/
 USER 10001
 ENV PORT=8000 HELPERS_DIR=/app/sandbox_lib

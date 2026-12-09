@@ -1,8 +1,8 @@
 """Helpers preloaded for sandboxed document code (python-docx 1.2.0 + lxml).
 
-Import with `from docxhelpers import *`. Every helper is exercised by test_agent.py.
+Import with `from docxhelpers import *`. Every helper is exercised by tests/test_checks.py.
 """
-import datetime
+import datetime, itertools
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.table import Table
@@ -37,13 +37,29 @@ def replace_text_preserving_runs(paragraph, old, new):
         search_from = start + len(new)
 
 
+def _table_paragraphs(tables, seen_tc=None):
+    seen_tc = set() if seen_tc is None else seen_tc
+    paras = []
+    for t in tables:
+        for row in t.rows:
+            for c in row.cells:
+                if c._tc in seen_tc:
+                    continue
+                seen_tc.add(c._tc)
+                paras += list(c.paragraphs)
+                if c.tables:
+                    paras += _table_paragraphs(c.tables, seen_tc)
+    return paras
+
+
 def replace_everywhere(doc, old, new):
-    """replace_text_preserving_runs over body, tables, headers and footers. Returns the count."""
-    paras = list(doc.paragraphs)
-    for t in doc.tables:
-        paras += [p for row in t.rows for c in row.cells for p in c.paragraphs]
+    """replace_text_preserving_runs over body, tables (incl. nested), headers and footers. Returns the count."""
+    paras = list(doc.paragraphs) + _table_paragraphs(doc.tables)
     for s in doc.sections:
-        paras += list(s.header.paragraphs) + list(s.footer.paragraphs)
+        for part in (s.header, s.footer, s.first_page_header, s.first_page_footer,
+                     s.even_page_header, s.even_page_footer):
+            if not part.is_linked_to_previous:
+                paras += list(part.paragraphs) + _table_paragraphs(part.tables)
     return sum(replace_text_preserving_runs(p, old, new) for p in paras)
 
 
@@ -129,9 +145,12 @@ def find_paragraphs(doc, contains=None, style=None):
             if (contains is None or contains in p.text) and (style is None or p.style.name == style)]
 
 
+_REV_ID = itertools.count(1000)
+
+
 def _rev(tag, author):
     el = OxmlElement(tag)
-    el.set(qn("w:id"), str(abs(hash((tag, author, datetime.datetime.now()))) % 10**8))
+    el.set(qn("w:id"), str(next(_REV_ID)))
     el.set(qn("w:author"), author)
     el.set(qn("w:date"), datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     return el

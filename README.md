@@ -2,7 +2,8 @@
 
 Two parts: `sandbox_run.py` (process sandbox, below) and `agent_server.py` (REST API + LLM agent loop
 that creates or edits .docx files by running model-written python-docx code in that sandbox, see
-[Agent server](#agent-server)). Plan and spec: [docs/plan.md](docs/plan.md), [docs/spec.md](docs/spec.md).
+[Agent server](#agent-server)). Plan, spec, and architecture diagram: [docs/plan.md](docs/plan.md),
+[docs/spec.md](docs/spec.md), [docs/architecture.drawio](docs/architecture.drawio).
 
 Run LLM-written Python (python-docx etc.) in a confined child process **inside an ordinary,
 unprivileged container** (default Docker/Kubernetes seccomp, no extra caps, non-root). No VM, no
@@ -111,6 +112,10 @@ curl -s -H 'Authorization: Bearer secret' -o out.docx http://localhost:8000/jobs
 ```
 
 JSON body alternative for uploads: `{"instruction": "...", "docx_base64": "...", "model": "..."}`.
+
+A simple zero-dependency test frontend (`ui/index.html`) is also served at `http://localhost:8000/`
+for uploading `.docx` files, submitting prompts, inspecting live step/sandbox logs, and downloading
+`output.docx`.
 
 ## Scenario tests
 

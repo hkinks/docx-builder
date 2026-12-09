@@ -1,0 +1,802 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>docx-builder — Test UI</title>
+<style>
+  :root {
+    --bg: #f8fafc;
+    --card: #ffffff;
+    --border: #e2e8f0;
+    --text: #0f172a;
+    --muted: #64748b;
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --ok-bg: #dcfce7; --ok-fg: #166534;
+    --warn-bg: #fef3c7; --warn-fg: #92400e;
+    --err-bg: #fee2e2; --err-fg: #991b1b;
+    --info-bg: #dbeafe; --info-fg: #1e40af;
+    --code-bg: #0f172a; --code-fg: #e2e8f0;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.45;
+  }
+  header {
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 20px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 700;
+    font-size: 16px;
+  }
+  .conn {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+  input[type="text"], input[type="password"], textarea {
+    font: inherit;
+    font-size: 13px;
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: #fff;
+    color: var(--text);
+  }
+  input:focus, textarea:focus {
+    outline: 2px solid #93c5fd;
+    border-color: var(--accent);
+  }
+  button {
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 7px 13px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: #fff;
+    color: var(--text);
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: #f1f5f9; }
+  button.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+  button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+  button.success {
+    background: #16a34a;
+    border-color: #16a34a;
+    color: #fff;
+  }
+  button.success:hover:not(:disabled) { background: #15803d; }
+  button:disabled { opacity: 0.55; cursor: not-allowed; }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    background: #e2e8f0;
+    color: #334155;
+  }
+  .pill.ok, .pill.done { background: var(--ok-bg); color: var(--ok-fg); }
+  .pill.warn, .pill.queued, .pill.running { background: var(--warn-bg); color: var(--warn-fg); }
+  .pill.err, .pill.failed { background: var(--err-bg); color: var(--err-fg); }
+  .pill.info { background: var(--info-bg); color: var(--info-fg); }
+
+  main {
+    max-width: 1360px;
+    margin: 0 auto;
+    padding: 20px;
+    display: grid;
+    grid-template-columns: minmax(340px, 460px) 1fr;
+    gap: 20px;
+    align-items: start;
+  }
+  @media (max-width: 900px) {
+    main { grid-template-columns: 1fr; }
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+  }
+  .card + .card { margin-top: 16px; }
+  h2 {
+    margin: 0 0 12px;
+    font-size: 15px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  label {
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    margin: 10px 0 4px;
+  }
+  .field-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  .muted { color: var(--muted); font-size: 12px; }
+  textarea {
+    width: 100%;
+    min-height: 115px;
+    resize: vertical;
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+  .chip {
+    font-size: 11px;
+    font-weight: 500;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: #f1f5f9;
+    border: 1px solid var(--border);
+  }
+  .dropzone {
+    border: 1.5px dashed #cbd5e1;
+    border-radius: 8px;
+    padding: 14px;
+    text-align: center;
+    background: #f8fafc;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .dropzone.drag { border-color: var(--accent); background: #eff6ff; color: var(--accent); }
+  .file-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 6px;
+    padding: 6px 10px;
+    border-radius: 7px;
+    background: #eff6ff;
+    font-size: 12px;
+  }
+  .row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .banner {
+    margin-top: 10px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    font-size: 13px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .banner.err { background: var(--err-bg); color: var(--err-fg); }
+  .banner.ok { background: var(--ok-bg); color: var(--ok-fg); }
+  .banner.info { background: var(--info-bg); color: var(--info-fg); }
+
+  .history-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 280px;
+    overflow-y: auto;
+  }
+  .hist-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    cursor: pointer;
+    text-align: left;
+    background: #fff;
+    width: 100%;
+  }
+  .hist-item.active { border-color: var(--accent); background: #eff6ff; }
+  .hist-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    font-weight: 500;
+    flex: 1;
+  }
+
+  .meta-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 8px;
+    margin: 12px 0;
+  }
+  .meta-box {
+    background: #f8fafc;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+  .meta-box .k { font-size: 11px; color: var(--muted); }
+  .meta-box .v { font-size: 13px; font-weight: 600; word-break: break-all; }
+
+  .step {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    margin-top: 10px;
+    background: #fcfdff;
+  }
+  .step-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .run {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--border);
+  }
+  details { margin-top: 6px; }
+  summary {
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    user-select: none;
+  }
+  pre {
+    margin: 6px 0 0;
+    padding: 10px;
+    border-radius: 7px;
+    background: var(--code-bg);
+    color: var(--code-fg);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    overflow-x: auto;
+    max-height: 360px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .empty {
+    text-align: center;
+    padding: 40px 16px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span>docx-builder</span>
+    <span id="healthPill" class="pill">checking...</span>
+  </div>
+  <div class="conn">
+    <input id="baseUrl" type="text" size="24" placeholder="http://127.0.0.1:8000" title="Server Base URL">
+    <input id="apiToken" type="password" size="20" placeholder="API_TOKEN (Bearer)" title="Bearer API Token">
+    <button id="toggleToken" type="button" title="Show/hide token">Show</button>
+    <button id="checkHealth" type="button">Health</button>
+  </div>
+</header>
+
+<main>
+  <section>
+    <div class="card">
+      <h2>New Document Job</h2>
+      <div class="chips" id="presets"></div>
+
+      <form id="jobForm">
+        <div class="field-head">
+          <label for="instruction">Instruction</label>
+          <span id="charCount" class="muted">0 / 20000</span>
+        </div>
+        <textarea id="instruction" maxlength="20000" required
+          placeholder="Describe the .docx to create, or how to modify the uploaded .docx..."></textarea>
+
+        <label>Input .docx (optional — leave empty to create a new document)</label>
+        <div id="dropzone" class="dropzone" tabindex="0">
+          Drop a <strong>.docx</strong> file here or click to browse (max 20 MB)
+        </div>
+        <input id="fileInput" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="hidden">
+        <div id="fileRow" class="file-row hidden">
+          <span id="fileMeta"></span>
+          <button id="clearFile" type="button">Remove</button>
+        </div>
+
+        <label for="model">Model override (optional)</label>
+        <div class="row">
+          <input id="model" type="text" list="modelSuggestions" placeholder="Server default (e.g. haiku, sonnet)" style="flex:1">
+          <datalist id="modelSuggestions">
+            <option value="haiku"></option>
+            <option value="sonnet"></option>
+            <option value="opus"></option>
+          </datalist>
+        </div>
+
+        <div class="actions">
+          <button id="submitBtn" class="primary" type="submit">Run Job</button>
+          <button id="resetBtn" type="button">Clear</button>
+        </div>
+        <div id="formErr" class="banner err hidden"></div>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>Recent Jobs <span id="histCount" class="muted">0</span></h2>
+      <div id="history" class="history-list">
+        <div class="muted">No jobs submitted in this session yet.</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>
+      <span>Job Inspector</span>
+      <span class="row">
+        <button id="refreshBtn" type="button" class="hidden">Refresh</button>
+        <button id="downloadBtn" type="button" class="success hidden">Download output.docx</button>
+      </span>
+    </h2>
+
+    <div id="emptyState" class="empty">
+      Submit a job on the left to watch live LLM steps, sandboxed Python runs, validation checks, and download the generated <code>.docx</code>.
+    </div>
+
+    <div id="jobView" class="hidden">
+      <div class="row" style="justify-content: space-between;">
+        <div class="row">
+          <span id="jobStatus" class="pill">queued</span>
+          <span id="jobIdText" class="muted" style="font-family: monospace;"></span>
+        </div>
+        <span id="jobMode" class="pill info"></span>
+      </div>
+
+      <div class="meta-grid" id="metaGrid"></div>
+      <div id="jobSummary" class="banner ok hidden"></div>
+      <div id="jobError" class="banner err hidden"></div>
+
+      <h2 style="margin-top: 16px;">Steps &amp; Sandbox Runs</h2>
+      <div id="stepsContainer"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const PRESETS = [
+    {
+      label: "VPN Memo",
+      text: "Create a one-page internal memo announcing scheduled VPN maintenance on Saturday from 02:00 to 04:00 UTC. Include a Title, To/From/Date/Subject block, a short impact summary, and a bulleted checklist of what employees should do beforehand."
+    },
+    {
+      label: "Invoice Table",
+      text: "Create a clean professional invoice from Northwind Services to Globex Ltd for invoice #2026-042. Include a 4-column table (Description, Qty, Unit Price, Total) with 3 line items, bold shaded header row, subtotal, 20% VAT, and grand total."
+    },
+    {
+      label: "Multi-page Report",
+      text: "Create a 3-section quarterly operations report with a title page, a Table of Contents field, a summary table of metrics, page numbers in the footer (Page X of Y), and a landscape final section for the full KPI table."
+    },
+    {
+      label: "Modify: Replace Name",
+      text: "Replace every occurrence of Acme Corp with Globex Ltd throughout the document, including tables, headers, and footers, while preserving existing text formatting."
+    },
+    {
+      label: "Modify: Add Exec Summary",
+      text: "Add a concise 'Executive Summary' (Heading 1) at the very beginning of the document summarizing the key points in 3 bullet points, and add a page break after it."
+    }
+  ];
+
+  const state = {
+    file: null,
+    jobs: [],
+    activeId: null,
+    pollTimer: null,
+  };
+
+  // Init connection fields
+  const defaultOrigin = window.location.protocol.startsWith("http")
+    ? window.location.origin
+    : "http://127.0.0.1:8000";
+  $("baseUrl").value = sessionStorage.getItem("docx_base_url") || defaultOrigin;
+  $("apiToken").value = sessionStorage.getItem("docx_api_token") || "";
+
+  $("baseUrl").addEventListener("change", () => {
+    sessionStorage.setItem("docx_base_url", $("baseUrl").value.trim());
+  });
+  $("apiToken").addEventListener("input", () => {
+    sessionStorage.setItem("docx_api_token", $("apiToken").value);
+  });
+  $("toggleToken").addEventListener("click", () => {
+    const el = $("apiToken");
+    const show = el.type === "password";
+    el.type = show ? "text" : "password";
+    $("toggleToken").textContent = show ? "Hide" : "Show";
+  });
+
+  // Render preset chips
+  for (const p of PRESETS) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip";
+    b.textContent = p.label;
+    b.addEventListener("click", () => {
+      $("instruction").value = p.text;
+      updateCharCount();
+    });
+    $("presets").appendChild(b);
+  }
+
+  function apiBase() {
+    return $("baseUrl").value.trim().replace(/\/+$/, "");
+  }
+  function authHeaders() {
+    const tok = $("apiToken").value.trim();
+    return tok ? { Authorization: "Bearer " + tok } : {};
+  }
+  function updateCharCount() {
+    $("charCount").textContent = `${$("instruction").value.length} / 20000`;
+  }
+  $("instruction").addEventListener("input", updateCharCount);
+
+  // File dropzone
+  function setFile(f) {
+    state.file = f || null;
+    if (!state.file) {
+      $("fileRow").classList.add("hidden");
+      $("fileInput").value = "";
+      return;
+    }
+    const mb = (state.file.size / (1024 * 1024)).toFixed(2);
+    $("fileMeta").textContent = `${state.file.name} (${mb} MB)`;
+    $("fileRow").classList.remove("hidden");
+  }
+  $("dropzone").addEventListener("click", () => $("fileInput").click());
+  $("dropzone").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("fileInput").click(); }
+  });
+  $("fileInput").addEventListener("change", (e) => setFile(e.target.files[0]));
+  $("clearFile").addEventListener("click", () => setFile(null));
+  $("dropzone").addEventListener("dragover", (e) => { e.preventDefault(); $("dropzone").classList.add("drag"); });
+  $("dropzone").addEventListener("dragleave", () => $("dropzone").classList.remove("drag"));
+  $("dropzone").addEventListener("drop", (e) => {
+    e.preventDefault();
+    $("dropzone").classList.remove("drag");
+    if (e.dataTransfer.files.length) setFile(e.dataTransfer.files[0]);
+  });
+
+  // Health check
+  async function checkHealth() {
+    const pill = $("healthPill");
+    pill.className = "pill";
+    pill.textContent = "checking...";
+    try {
+      const r = await fetch(apiBase() + "/healthz");
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const d = await r.json();
+      pill.className = "pill ok";
+      pill.textContent = `ok • provider: ${d.provider} • max_steps: ${d.max_steps}`;
+    } catch (e) {
+      pill.className = "pill err";
+      pill.textContent = `unreachable (${e.message})`;
+    }
+  }
+  $("checkHealth").addEventListener("click", checkHealth);
+  checkHealth();
+
+  // Submit job
+  $("resetBtn").addEventListener("click", () => {
+    $("instruction").value = "";
+    $("model").value = "";
+    setFile(null);
+    updateCharCount();
+    showFormError("");
+  });
+
+  function showFormError(msg) {
+    const el = $("formErr");
+    el.textContent = msg;
+    el.classList.toggle("hidden", !msg);
+  }
+
+  $("jobForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    showFormError("");
+    const instruction = $("instruction").value.trim();
+    const model = $("model").value.trim();
+    if (!instruction) return showFormError("Please enter an instruction.");
+    if (!$("apiToken").value.trim()) return showFormError("Please enter your API_TOKEN in the top bar.");
+
+    $("submitBtn").disabled = true;
+    try {
+      let opts = { method: "POST", headers: authHeaders() };
+      if (state.file) {
+        const fd = new FormData();
+        fd.append("instruction", instruction);
+        if (model) fd.append("model", model);
+        fd.append("file", state.file, state.file.name);
+        opts.body = fd;
+      } else {
+        const body = { instruction };
+        if (model) body.model = model;
+        opts.headers["Content-Type"] = "application/json";
+        opts.body = JSON.stringify(body);
+      }
+      const r = await fetch(apiBase() + "/jobs", opts);
+      const data = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+      if (!r.ok) {
+        showFormError(`HTTP ${r.status}: ${data.error || JSON.stringify(data)}`);
+        return;
+      }
+      state.jobs.unshift({
+        id: data.id,
+        status: data.status || "queued",
+        instruction,
+        has_input: !!state.file,
+      });
+      renderHistory();
+      selectJob(data.id);
+    } catch (err) {
+      showFormError(`Request failed: ${err.message}`);
+    } finally {
+      $("submitBtn").disabled = false;
+    }
+  });
+
+  function renderHistory() {
+    $("histCount").textContent = String(state.jobs.length);
+    const box = $("history");
+    box.replaceChildren();
+    if (!state.jobs.length) {
+      const d = document.createElement("div");
+      d.className = "muted";
+      d.textContent = "No jobs submitted in this session yet.";
+      box.appendChild(d);
+      return;
+    }
+    for (const j of state.jobs) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "hist-item" + (j.id === state.activeId ? " active" : "");
+      btn.addEventListener("click", () => selectJob(j.id));
+
+      const txt = document.createElement("span");
+      txt.className = "hist-text";
+      txt.textContent = (j.has_input ? "[edit] " : "[new] ") + j.instruction;
+
+      const st = document.createElement("span");
+      st.className = "pill " + j.status;
+      st.textContent = j.status;
+
+      btn.append(txt, st);
+      box.appendChild(btn);
+    }
+  }
+
+  function selectJob(id) {
+    state.activeId = id;
+    renderHistory();
+    clearTimeout(state.pollTimer);
+    pollJob(id);
+  }
+
+  async function pollJob(id) {
+    if (state.activeId !== id) return;
+    try {
+      const r = await fetch(`${apiBase()}/jobs/${id}`, { headers: authHeaders() });
+      const data = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+      if (!r.ok) {
+        renderJobError(id, `HTTP ${r.status}: ${data.error || "failed to fetch job"}`);
+        return;
+      }
+      const item = state.jobs.find((x) => x.id === id);
+      if (item) item.status = data.status;
+      renderHistory();
+      renderJob(data);
+      if (data.status === "queued" || data.status === "running") {
+        state.pollTimer = setTimeout(() => pollJob(id), 1000);
+      }
+    } catch (err) {
+      renderJobError(id, `Network error: ${err.message}`);
+    }
+  }
+
+  $("refreshBtn").addEventListener("click", () => {
+    if (state.activeId) pollJob(state.activeId);
+  });
+
+  $("downloadBtn").addEventListener("click", async () => {
+    if (!state.activeId) return;
+    const btn = $("downloadBtn");
+    btn.disabled = true;
+    try {
+      const r = await fetch(`${apiBase()}/jobs/${state.activeId}/result`, { headers: authHeaders() });
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+        throw new Error(d.error || `HTTP ${r.status}`);
+      }
+      const blob = await r.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `docx-builder-${state.activeId.slice(0, 8)}.docx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (err) {
+      $("jobError").textContent = `Download failed: ${err.message}`;
+      $("jobError").classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  function renderJobError(id, msg) {
+    $("emptyState").classList.add("hidden");
+    $("jobView").classList.remove("hidden");
+    $("jobIdText").textContent = id;
+    $("jobStatus").className = "pill err";
+    $("jobStatus").textContent = "error";
+    $("jobError").textContent = msg;
+    $("jobError").classList.remove("hidden");
+  }
+
+  function makeMeta(k, v) {
+    const box = document.createElement("div");
+    box.className = "meta-box";
+    const dk = document.createElement("div"); dk.className = "k"; dk.textContent = k;
+    const dv = document.createElement("div"); dv.className = "v"; dv.textContent = v;
+    box.append(dk, dv);
+    return box;
+  }
+
+  function makeDetails(title, content, open = false) {
+    const det = document.createElement("details");
+    det.open = open;
+    const sum = document.createElement("summary");
+    sum.textContent = title;
+    const pre = document.createElement("pre");
+    pre.textContent = content;
+    det.append(sum, pre);
+    return det;
+  }
+
+  function renderJob(job) {
+    $("emptyState").classList.add("hidden");
+    $("jobView").classList.remove("hidden");
+    $("refreshBtn").classList.remove("hidden");
+    $("downloadBtn").classList.toggle("hidden", job.status !== "done");
+
+    $("jobStatus").className = "pill " + job.status;
+    $("jobStatus").textContent = job.status;
+    $("jobIdText").textContent = job.id;
+    $("jobMode").textContent = job.has_input ? "Modify upload" : "Create new";
+
+    const u = job.usage || {};
+    const totalRuns = (job.steps || []).reduce((n, s) => n + (s.runs ? s.runs.length : 0), 0);
+    const meta = $("metaGrid");
+    meta.replaceChildren(
+      makeMeta("Model", job.model || "-"),
+      makeMeta("Steps / Runs", `${(job.steps || []).length} / ${totalRuns}`),
+      makeMeta("Tokens (in / out)", `${u.input_tokens ?? "-"} / ${u.output_tokens ?? "-"}`),
+      makeMeta("Age", `${job.age_s ?? 0}s`)
+    );
+    if (u.cost_usd !== undefined) {
+      meta.appendChild(makeMeta("Est. Cost", `$${u.cost_usd}`));
+    }
+
+    $("jobSummary").textContent = job.summary || "";
+    $("jobSummary").classList.toggle("hidden", !job.summary);
+    $("jobError").textContent = job.error || "";
+    $("jobError").classList.toggle("hidden", !job.error);
+
+    const sc = $("stepsContainer");
+    sc.replaceChildren();
+    if (!job.steps || !job.steps.length) {
+      const m = document.createElement("div");
+      m.className = "muted";
+      m.textContent = job.status === "queued" ? "Waiting for a worker slot..." : "Waiting for first LLM response...";
+      sc.appendChild(m);
+      return;
+    }
+
+    for (const s of job.steps) {
+      const card = document.createElement("div");
+      card.className = "step";
+
+      const head = document.createElement("div");
+      head.className = "step-head";
+      const title = document.createElement("span");
+      title.textContent = `Step ${s.step}`;
+      const runBadge = document.createElement("span");
+      runBadge.className = "pill";
+      runBadge.textContent = `${(s.runs || []).length} sandbox run(s)`;
+      head.append(title, runBadge);
+      card.appendChild(head);
+
+      if (s.model_text) {
+        const p = document.createElement("div");
+        p.className = "muted";
+        p.style.whiteSpace = "pre-wrap";
+        p.textContent = s.model_text;
+        card.appendChild(p);
+      }
+      if (s.note) {
+        const note = document.createElement("div");
+        note.className = "banner err";
+        note.textContent = "Server validation note: " + s.note;
+        card.appendChild(note);
+      }
+
+      for (const [idx, run] of (s.runs || []).entries()) {
+        const rdiv = document.createElement("div");
+        rdiv.className = "run";
+
+        const badges = document.createElement("div");
+        badges.className = "row";
+
+        const ex = document.createElement("span");
+        ex.className = "pill " + (run.exit_code === 0 && !run.timed_out ? "ok" : "err");
+        ex.textContent = `Run ${idx + 1}: exit ${run.exit_code}` + (run.timed_out ? " (timed out)" : "");
+        badges.appendChild(ex);
+
+        for (const o of (run.outputs || [])) {
+          const op = document.createElement("span");
+          op.className = "pill " + (o.ok ? "ok" : "err");
+          op.textContent = o.ok ? `${o.file}: ok` : `${o.file}: ${(o.problems || []).join(", ")}`;
+          badges.appendChild(op);
+        }
+        rdiv.appendChild(badges);
+
+        if (run.code) rdiv.appendChild(makeDetails("Python code", run.code, false));
+        if (run.stdout) rdiv.appendChild(makeDetails("stdout", run.stdout, true));
+        if (run.stderr) rdiv.appendChild(makeDetails("stderr", run.stderr, run.exit_code !== 0));
+        card.appendChild(rdiv);
+      }
+      sc.appendChild(card);
+    }
+  }
+})();
+</script>
+</body>
+</html>
