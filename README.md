@@ -312,3 +312,7 @@ docs/
   architecture.drawio   Editable diagrams.net source for the architecture diagram
   plan.md, spec.md      Design plan, requirements, API contract, and threat model
 ```
+
+## License
+
+[MIT](LICENSE) — free for personal and commercial use.
