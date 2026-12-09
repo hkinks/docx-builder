@@ -1,0 +1,296 @@
+<mxfile host="app.diagrams.net" modified="2026-12-09T21:48:00.000Z" agent="docx-builder" version="24.7.17" type="device">
+  <diagram id="docx-builder-flow" name="End-to-End Flow">
+    <mxGraphModel dx="1422" dy="960" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1620" pageHeight="1120" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- Title & Subtitle -->
+        <mxCell id="title" value="docx-builder — End-to-End Request, Sandbox &amp; Agentic Workflow" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontSize=20;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
+          <mxGeometry x="30" y="15" width="900" height="32" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="Lifecycle of a document job from POST /jobs upload through safe outline extraction, iterative LLM code generation, kernel-confined execution, validation, and download" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;fontSize=12;fontColor=#475569;" vertex="1" parent="1">
+          <mxGeometry x="30" y="47" width="1120" height="22" as="geometry" />
+        </mxCell>
+
+        <!-- Legend -->
+        <mxCell id="leg_box" value="" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#cbd5e1;" vertex="1" parent="1">
+          <mxGeometry x="1160" y="15" width="430" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="leg1" value="Client" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#2563eb;fontSize=11;fontStyle=1;fontColor=#1e3a8a;" vertex="1" parent="1">
+          <mxGeometry x="1172" y="27" width="65" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="leg2" value="Server" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#16a34a;fontSize=11;fontStyle=1;fontColor=#14532d;" vertex="1" parent="1">
+          <mxGeometry x="1245" y="27" width="68" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="leg3" value="LLM" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f3e8ff;strokeColor=#9333ea;fontSize=11;fontStyle=1;fontColor=#581c87;" vertex="1" parent="1">
+          <mxGeometry x="1321" y="27" width="58" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="leg4" value="Sandbox" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fee2e2;strokeColor=#dc2626;fontSize=11;fontStyle=1;fontColor=#7f1d1d;" vertex="1" parent="1">
+          <mxGeometry x="1387" y="27" width="78" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="leg5" value="Error / Gate" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#d97706;fontSize=11;fontStyle=1;fontColor=#78350f;" vertex="1" parent="1">
+          <mxGeometry x="1473" y="27" width="105" height="28" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== STAGE 1: API CALL & UPLOAD ==================== -->
+        <mxCell id="st1" value="1. API Call, Auth &amp; Upload Pre-Check (HTTP Thread — Synchronous)" style="swimlane;whiteSpace=wrap;html=1;rounded=1;fillColor=#f8fafc;strokeColor=#3b82f6;strokeWidth=1.5;fontStyle=1;fontSize=13;fontColor=#1e3a8a;startSize=28;" vertex="1" parent="1">
+          <mxGeometry x="30" y="88" width="1560" height="190" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n1_client" value="&lt;b&gt;Client / Web UI&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;POST /jobs&lt;br&gt;instruction + optional .docx&lt;br&gt;(multipart or docx_base64)&lt;br&gt;+ optional model&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#2563eb;fontColor=#1e3a8a;fontSize=12;" vertex="1" parent="st1">
+          <mxGeometry x="20" y="42" width="215" height="92" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n1_auth" value="&lt;b&gt;Auth &amp; Limits Gate&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;Bearer token (HMAC) or&lt;br&gt;localhost ALLOW_NO_AUTH&lt;br&gt;Body &amp;lt;= MAX_UPLOAD_MB (20 MB)&lt;br&gt;Instruction 1..20,000 chars&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#16a34a;fontColor=#14532d;fontSize=11;" vertex="1" parent="st1">
+          <mxGeometry x="285" y="42" width="235" height="92" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n1_rej1" value="401 / 413 / 400" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#d97706;fontColor=#92400e;fontSize=10;fontStyle=1;" vertex="1" parent="st1">
+          <mxGeometry x="347" y="158" width="110" height="22" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n1_zip" value="&lt;b&gt;Job Dir &amp; Zip Pre-Check&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;Create &amp;lt;job&amp;gt;/in/ &amp;amp; &amp;lt;job&amp;gt;/out/&lt;br&gt;Save input.docx (if uploaded)&lt;br&gt;validate_docx(): ZIP, [Content_Types].xml,&lt;br&gt;no macros/traversal, 200 MiB bomb cap&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#16a34a;fontColor=#14532d;fontSize=11;" vertex="1" parent="st1">
+          <mxGeometry x="570" y="42" width="275" height="92" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n1_rej2" value="400 invalid docx (cleanup dir)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#d97706;fontColor=#92400e;fontSize=10;fontStyle=1;" vertex="1" parent="st1">
+          <mxGeometry x="622" y="158" width="170" height="22" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n1_queue" value="&lt;b&gt;Enqueue Background Worker&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;Register job in JOBS[id] (LOCK)&lt;br&gt;Spawn run_job(job) daemon thread&lt;br&gt;Wait on BoundedSemaphore&lt;br&gt;(MAX_CONCURRENT_JOBS)&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#16a34a;fontColor=#14532d;fontSize=11;" vertex="1" parent="st1">
+          <mxGeometry x="895" y="42" width="265" height="92" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n1_resp" value="&lt;b&gt;HTTP 202 Accepted&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;{&quot;id&quot;: &quot;...&quot;, &quot;status&quot;: &quot;queued&quot;}&lt;br&gt;&lt;br&gt;Client starts polling&lt;br&gt;GET /jobs/{id} every ~1s&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#2563eb;fontColor=#1e3a8a;fontSize=11;" vertex="1" parent="st1">
+          <mxGeometry x="1220" y="42" width="315" height="92" as="geometry" />
+        </mxCell>
+
+        <!-- Stage 1 internal edges -->
+        <mxCell id="e1_1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#2563eb;strokeWidth=2;" edge="1" parent="st1" source="n1_client" target="n1_auth">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e1_2" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#16a34a;strokeWidth=2;" edge="1" parent="st1" source="n1_auth" target="n1_zip">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e1_3" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#16a34a;strokeWidth=2;" edge="1" parent="st1" source="n1_zip" target="n1_queue">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e1_4" value="immediate" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#2563eb;strokeWidth=1.8;dashed=1;fontColor=#1d4ed8;fontSize=10;fontStyle=1;" edge="1" parent="st1" source="n1_queue" target="n1_resp">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e1_r1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#d97706;strokeWidth=1.4;" edge="1" parent="st1" source="n1_auth" target="n1_rej1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e1_r2" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#d97706;strokeWidth=1.4;" edge="1" parent="st1" source="n1_zip" target="n1_rej2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== STAGE 2: SAFE OUTLINE EXTRACTION ==================== -->
+        <mxCell id="st2" value="2. Safe Document Inspection &amp; Prompt Assembly (Background Job Thread)" style="swimlane;whiteSpace=wrap;html=1;rounded=1;fillColor=#f8fafc;strokeColor=#16a34a;strokeWidth=1.5;fontStyle=1;fontSize=13;fontColor=#14532d;startSize=28;" vertex="1" parent="1">
+          <mxGeometry x="30" y="305" width="1560" height="160" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n2_has" value="Has uploaded&#xa;input.docx?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#d97706;fontColor=#78350f;fontSize=11;fontStyle=1;" vertex="1" parent="st2">
+          <mxGeometry x="30" y="42" width="155" height="96" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n2_outline" value="&lt;b&gt;Sandbox Run #0: docxhelpers.outline(INPUT_DOCX)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;Runs inside sandbox_run.py (input RO, no net, no secrets)&lt;br&gt;Extracts blocks (index, style, text), tables, sections, headers/footers&lt;br&gt;Parent server NEVER parses untrusted OOXML directly&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fee2e2;strokeColor=#dc2626;fontColor=#7f1d1d;fontSize=11;" vertex="1" parent="st2">
+          <mxGeometry x="255" y="42" width="430" height="96" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n2_escape" value="&lt;b&gt;Prompt-Injection Boundary&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;JSON-escape outline + replace &apos;&amp;lt;&apos; -&amp;gt; &apos;\u003c&apos;&lt;br&gt;(cannot break out of &amp;lt;document&amp;gt; tag)&lt;br&gt;Wrap as untrusted data block&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#16a34a;fontColor=#14532d;fontSize=11;" vertex="1" parent="st2">
+          <mxGeometry x="745" y="42" width="325" height="96" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n2_prompt" value="&lt;b&gt;Build Initial LLM Context&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;System: prompts/system.md (scope, python-docx 1.2.0&lt;br&gt;cheat sheet, docxhelpers list, one-script workflow)&lt;br&gt;User: Instruction + &amp;lt;document&amp;gt;outline&amp;lt;/document&amp;gt;&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f3e8ff;strokeColor=#9333ea;fontColor=#581c87;fontSize=11;" vertex="1" parent="st2">
+          <mxGeometry x="1130" y="42" width="405" height="96" as="geometry" />
+        </mxCell>
+
+        <!-- Stage 2 internal edges -->
+        <mxCell id="e2_yes" value="Yes" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#dc2626;strokeWidth=2;fontColor=#991b1b;fontSize=11;fontStyle=1;" edge="1" parent="st2" source="n2_has" target="n2_outline">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2_no" value="No (create new doc)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#16a34a;strokeWidth=1.8;dashed=1;fontColor=#15803d;fontSize=10;fontStyle=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.32;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="st2" source="n2_has" target="n2_prompt">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="108" y="150" />
+              <mxPoint x="1260" y="150" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e2_2" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#16a34a;strokeWidth=2;" edge="1" parent="st2" source="n2_outline" target="n2_escape">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2_3" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#9333ea;strokeWidth=2;" edge="1" parent="st2" source="n2_escape" target="n2_prompt">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== STAGE 3: AGENTIC WORKFLOW LOOP ==================== -->
+        <mxCell id="st3" value="3. Agentic Loop (step = 1 .. MAX_STEPS) — Iterative Code Generation, Confined Execution &amp; Self-Correction" style="swimlane;whiteSpace=wrap;html=1;rounded=1;fillColor=#faf5ff;strokeColor=#9333ea;strokeWidth=2;fontStyle=1;fontSize=13;fontColor=#581c87;startSize=28;" vertex="1" parent="1">
+          <mxGeometry x="30" y="492" width="1560" height="410" as="geometry" />
+        </mxCell>
+
+        <!-- LLM Call -->
+        <mxCell id="n3_llm" value="&lt;b&gt;LLM Turn — llm.next()&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;Providers: Anthropic / OpenAI-compat /&lt;br&gt;agy-cli / claude-cli / mock&lt;br&gt;Writes complete Python script calling&lt;br&gt;python-docx + lxml + docxhelpers&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f3e8ff;strokeColor=#9333ea;fontColor=#581c87;fontSize=11;" vertex="1" parent="st3">
+          <mxGeometry x="25" y="50" width="265" height="105" as="geometry" />
+        </mxCell>
+
+        <!-- Tool call decision -->
+        <mxCell id="n3_dec" value="Returned&#xa;run_python(code)?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#d97706;fontColor=#78350f;fontSize=11;fontStyle=1;" vertex="1" parent="st3">
+          <mxGeometry x="350" y="52" width="165" height="100" as="geometry" />
+        </mxCell>
+
+        <!-- Sandbox Container Box inside Loop -->
+        <mxCell id="n3_sbx_grp" value="Confined Sandbox Execution — sandbox_run.run() (up to 3 calls/turn)" style="swimlane;whiteSpace=wrap;html=1;rounded=1;fillColor=#fef2f2;strokeColor=#dc2626;strokeWidth=2;fontStyle=1;fontSize=12;fontColor=#7f1d1d;startSize=26;" vertex="1" parent="st3">
+          <mxGeometry x="580" y="40" width="955" height="235" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n3_prep" value="&lt;b&gt;A. Preamble &amp; Temp Dir&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot;&gt;Inject INPUT_DOCX, OUTPUT_DOCX,&lt;br&gt;INPUT_DIR, sys.path += sandbox_lib&lt;br&gt;Write /tmp/sbx-*/job.py&lt;br&gt;Spawn stage2 in new session&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fee2e2;strokeColor=#dc2626;fontColor=#7f1d1d;fontSize=11;align=left;spacingLeft=8;" vertex="1" parent="n3_sbx_grp">
+          <mxGeometry x="15" y="42" width="210" height="96" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n3_lock" value="&lt;b&gt;B. Stage 2 Kernel Lockdown&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot;&gt;• Clean env, drop UID 65534 if root&lt;br&gt;• rlimits (AS, CPU, FSIZE, NPROC, NOFILE)&lt;br&gt;• PR_SET_NO_NEW_PRIVS + Landlock LSM&lt;br&gt;• seccomp-bpf (no socket/io_uring/ptrace)&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fee2e2;strokeColor=#dc2626;fontColor=#7f1d1d;fontSize=11;align=left;spacingLeft=8;" vertex="1" parent="n3_sbx_grp">
+          <mxGeometry x="248" y="42" width="242" height="96" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n3_exec" value="&lt;b&gt;C. Build / Edit .docx (job.py)&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot;&gt;python -I -B job.py&lt;br&gt;• Create/open docx.Document(...)&lt;br&gt;• Styles, tables, headers, TOC, comments&lt;br&gt;• Save to &amp;lt;job&amp;gt;/out/output.docx&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fecaca;strokeColor=#b91c1c;fontColor=#7f1d1d;fontSize=11;align=left;spacingLeft=8;" vertex="1" parent="n3_sbx_grp">
+          <mxGeometry x="513" y="42" width="215" height="96" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n3_reap" value="&lt;b&gt;D. Reap &amp; Validate&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot;&gt;• Timeout -&amp;gt; killpg(SIGKILL)&lt;br&gt;• Delete /tmp/sbx-*&lt;br&gt;• Cap stdout/stderr (64 KiB)&lt;br&gt;• check_outputs() + validate_docx()&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e0f2fe;strokeColor=#0284c7;fontColor=#0c4a6e;fontSize=11;align=left;spacingLeft=8;" vertex="1" parent="n3_sbx_grp">
+          <mxGeometry x="750" y="42" width="190" height="96" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n3_fs_strip" value="&lt;b&gt;FS Enforcement:&lt;/b&gt;  RO = &amp;lt;job&amp;gt;/in/input.docx, sandbox_lib/docxhelpers.py, Python/libs   |   RW (no exec/symlink) = &amp;lt;job&amp;gt;/out/output.docx, /tmp/sbx-*   |   DENIED = /app, /etc, /proc, $HOME, secrets, network" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fffbeb;strokeColor=#d97706;fontColor=#78350f;fontSize=10;" vertex="1" parent="n3_sbx_grp">
+          <mxGeometry x="15" y="156" width="925" height="62" as="geometry" />
+        </mxCell>
+
+        <!-- Internal sandbox edges -->
+        <mxCell id="e3_s1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#dc2626;strokeWidth=1.8;" edge="1" parent="n3_sbx_grp" source="n3_prep" target="n3_lock">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3_s2" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#dc2626;strokeWidth=1.8;" edge="1" parent="n3_sbx_grp" source="n3_lock" target="n3_exec">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3_s3" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#0284c7;strokeWidth=1.8;" edge="1" parent="n3_sbx_grp" source="n3_exec" target="n3_reap">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- Tool result feedback box (bottom right of Stage 3) -->
+        <mxCell id="n3_fb" value="&lt;b&gt;Record Step Log &amp; Feed Tool Result Back to LLM&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;Append {code, exit_code, timed_out, stdout, stderr, validation} to job[&quot;steps&quot;] (live in UI)&lt;br&gt;Call llm.results(...) with last 3,000 chars of stdout/stderr + validation so model can self-fix errors or confirm DONE&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#16a34a;fontColor=#14532d;fontSize=11;" vertex="1" parent="st3">
+          <mxGeometry x="580" y="305" width="955" height="82" as="geometry" />
+        </mxCell>
+
+        <!-- Final Validation Gate (bottom left of Stage 3) -->
+        <mxCell id="n3_chk" value="output.docx exists&#xa;&amp; passes validate_docx()?" style="rhombus;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#d97706;fontColor=#78350f;fontSize=11;fontStyle=1;" vertex="1" parent="st3">
+          <mxGeometry x="330" y="275" width="205" height="110" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n3_nudge" value="&lt;b&gt;Retry Nudge&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:10px&quot;&gt;llm.results([], note=&quot;output.docx&lt;br&gt;not ready: &amp;lt;problems&amp;gt;. Fix it.&quot;)&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#d97706;fontColor=#92400e;fontSize=11;" vertex="1" parent="st3">
+          <mxGeometry x="25" y="295" width="235" height="70" as="geometry" />
+        </mxCell>
+
+        <!-- Stage 3 edges -->
+        <mxCell id="e3_1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#9333ea;strokeWidth=2;" edge="1" parent="st3" source="n3_llm" target="n3_dec">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3_yes" value="Yes" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#dc2626;strokeWidth=2;fontColor=#991b1b;fontSize=11;fontStyle=1;" edge="1" parent="st3" source="n3_dec" target="n3_sbx_grp">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3_no" value="No (DONE / summary)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#16a34a;strokeWidth=2;fontColor=#15803d;fontSize=11;fontStyle=1;labelPosition=right;verticalLabelPosition=middle;align=left;verticalAlign=middle;spacingLeft=4;" edge="1" parent="st3" source="n3_dec" target="n3_chk">
+          <mxGeometry x="-0.45" relative="1" as="geometry">
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e3_reap_fb" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#16a34a;strokeWidth=2;" edge="1" parent="st3" source="n3_sbx_grp" target="n3_fb">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3_loop_back" value="Next step (step &amp;lt;= MAX_STEPS)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#9333ea;strokeWidth=2;fontColor=#6b21a8;fontSize=11;fontStyle=1;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.78;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="st3" source="n3_fb" target="n3_llm">
+          <mxGeometry x="0.22" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="556" y="346" />
+              <mxPoint x="556" y="232" />
+              <mxPoint x="232" y="232" />
+            </Array>
+            <mxPoint as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e3_chk_no" value="Invalid / missing" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#d97706;strokeWidth=1.8;fontColor=#92400e;fontSize=10;fontStyle=1;" edge="1" parent="st3" source="n3_chk" target="n3_nudge">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3_nudge_llm" value="Retry turn" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#d97706;strokeWidth=1.8;fontColor=#92400e;fontSize=10;fontStyle=1;exitX=0.35;exitY=0;exitDx=0;exitDy=0;entryX=0.31;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="st3" source="n3_nudge" target="n3_llm">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== STAGE 4: COMPLETION, DOWNLOAD & CLEANUP ==================== -->
+        <mxCell id="st4" value="4. Completion, Client Download &amp; TTL Cleanup" style="swimlane;whiteSpace=wrap;html=1;rounded=1;fillColor=#f8fafc;strokeColor=#0284c7;strokeWidth=1.5;fontStyle=1;fontSize=13;fontColor=#0c4a6e;startSize=28;" vertex="1" parent="1">
+          <mxGeometry x="30" y="932" width="1560" height="165" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n4_fail" value="&lt;b&gt;Job Failed&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;MAX_STEPS exhausted or exception&lt;br&gt;status = &quot;failed&quot;, error recorded&lt;br&gt;Visible via GET /jobs/{id}&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fee2e2;strokeColor=#dc2626;fontColor=#7f1d1d;fontSize=11;" vertex="1" parent="st4">
+          <mxGeometry x="25" y="48" width="265" height="90" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n4_done" value="&lt;b&gt;Job Done&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;status = &quot;done&quot;&lt;br&gt;Save summary &amp;amp; token usage&lt;br&gt;Release concurrency slot&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#16a34a;fontColor=#14532d;fontSize=11;" vertex="1" parent="st4">
+          <mxGeometry x="355" y="48" width="245" height="90" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n4_poll" value="&lt;b&gt;Client Polls &amp;amp; Inspects&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;GET /jobs/{id} -&amp;gt; status=&quot;done&quot;&lt;br&gt;UI renders step timeline, Python code,&lt;br&gt;stdout/stderr &amp;amp; validation badges&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#2563eb;fontColor=#1e3a8a;fontSize=11;" vertex="1" parent="st4">
+          <mxGeometry x="665" y="48" width="280" height="90" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n4_dl" value="&lt;b&gt;Download Verified .docx&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;GET /jobs/{id}/result&lt;br&gt;Streams &amp;lt;job&amp;gt;/out/output.docx&lt;br&gt;(application/vnd.openxmlformats...docx)&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dbeafe;strokeColor=#2563eb;fontColor=#1e3a8a;fontSize=11;" vertex="1" parent="st4">
+          <mxGeometry x="1010" y="48" width="265" height="90" as="geometry" />
+        </mxCell>
+
+        <mxCell id="n4_jan" value="&lt;b&gt;Background Janitor&lt;/b&gt;&lt;br&gt;&lt;font style=&quot;font-size:11px&quot;&gt;Runs every 60s under LOCK&lt;br&gt;Deletes finished job dir &amp;amp; state&lt;br&gt;after JOB_TTL (default 3600s)&lt;/font&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f1f5f9;strokeColor=#64748b;fontColor=#334155;fontSize=11;" vertex="1" parent="st4">
+          <mxGeometry x="1335" y="48" width="205" height="90" as="geometry" />
+        </mxCell>
+
+        <!-- Stage 4 internal edges -->
+        <mxCell id="e4_1" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#2563eb;strokeWidth=2;" edge="1" parent="st4" source="n4_done" target="n4_poll">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4_2" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#2563eb;strokeWidth=2;" edge="1" parent="st4" source="n4_poll" target="n4_dl">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4_3" value="TTL" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#64748b;strokeWidth=1.6;dashed=1;fontColor=#475569;fontSize=10;fontStyle=1;" edge="1" parent="st4" source="n4_dl" target="n4_jan">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- ==================== CROSS-STAGE CONNECTORS ==================== -->
+        <!-- Stage 1 Queue -> Stage 2 Has input -->
+        <mxCell id="ec_1_2" value="worker acquires slot" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#16a34a;strokeWidth=2;fontColor=#15803d;fontSize=11;fontStyle=1;" edge="1" parent="1" source="n1_queue" target="n2_has">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1058" y="291" />
+              <mxPoint x="138" y="291" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- Stage 2 Build Prompt -> Stage 3 LLM Turn -->
+        <mxCell id="ec_2_3" value="start loop (step 1)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#9333ea;strokeWidth=2;fontColor=#6b21a8;fontSize=11;fontStyle=1;exitX=0.68;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="n2_prompt" target="n3_llm">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1435" y="479" />
+              <mxPoint x="188" y="479" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <!-- Stage 3 Valid check -> Stage 4 Job Done -->
+        <mxCell id="ec_3_done" value="Valid!" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#16a34a;strokeWidth=2.2;fontColor=#15803d;fontSize=11;fontStyle=1;" edge="1" parent="1" source="n3_chk" target="n4_done">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <!-- Stage 3 Max steps / error -> Stage 4 Job Failed -->
+        <mxCell id="ec_3_fail" value="step &amp;gt; MAX_STEPS / error" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#dc2626;strokeWidth=1.8;dashed=1;fontColor=#991b1b;fontSize=10;fontStyle=1;" edge="1" parent="1" source="n3_nudge" target="n4_fail">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

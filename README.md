@@ -2,7 +2,7 @@
 
 Create or edit Word documents (`.docx`) using natural-language instructions. An LLM writes `python-docx` code to fulfill your request, and the server runs that code inside a locked-down Linux child process with **no network access, no secrets, and strict filesystem/resource limits**—inside an ordinary unprivileged container (no VM, no root, no extra capabilities).
 
-- **Architecture diagram:** [docs/architecture.png](docs/architecture.png) ([editable draw.io source](docs/architecture.drawio))
+- **Architecture & flow diagrams:** [docs/architecture.png](docs/architecture.png) ([draw.io](docs/architecture.drawio)) · [docs/flow.png](docs/flow.png) ([draw.io](docs/flow.drawio))
 - **Plan & specification:** [docs/plan.md](docs/plan.md) · [docs/spec.md](docs/spec.md)
 - **Benchmark results:** [docs/results-claude-cli/report.md](docs/results-claude-cli/report.md) · [docs/test-results.txt](docs/test-results.txt)
 
@@ -30,6 +30,8 @@ Create or edit Word documents (`.docx`) using natural-language instructions. An 
 A `.docx` file is a **ZIP archive** (Open Packaging Conventions) containing XML documents—chiefly `[Content_Types].xml`, `word/document.xml` (body paragraphs and tables), styles, numbering definitions, headers/footers, comments, and relationships. Instead of asking an LLM to emit raw XML or fragile Markdown conversions, `docx-builder` has the model write real Python scripts using **`python-docx` 1.2.0**, **`lxml`**, and preloaded helpers in [sandbox_lib/docxhelpers.py](sandbox_lib/docxhelpers.py).
 
 ### End-to-End Lifecycle of a Document Job
+
+![docx-builder end-to-end flow](docs/flow.png)
 
 1. **Upload & Pre-Check (if editing an existing file):**
    - `POST /jobs` saves the uploaded file to `<job>/in/input.docx` and runs `sandbox_run.validate_docx()` before queueing—rejecting invalid zips, missing `[Content_Types].xml`, path traversal entries, macro files (`vbaProject.bin`, `macroEnabled`), and zip bombs (streaming uncompressed size cap).
@@ -310,6 +312,8 @@ test_sandbox.py         12-case sandbox escape & resource-limit test suite
 docs/
   architecture.png      Rendered architecture & trust-boundary diagram
   architecture.drawio   Editable diagrams.net source for the architecture diagram
+  flow.png              Rendered end-to-end request, sandbox & agentic flow diagram
+  flow.drawio           Editable diagrams.net source for the flow diagram
   plan.md, spec.md      Design plan, requirements, API contract, and threat model
 ```
 
