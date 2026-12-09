@@ -434,6 +434,7 @@
     jobs: [],
     activeId: null,
     pollTimer: null,
+    authRequired: true,
   };
 
   // Init connection fields
@@ -516,8 +517,12 @@
       const r = await fetch(apiBase() + "/healthz");
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
+      state.authRequired = d.auth_required !== false;
+      $("apiToken").classList.toggle("hidden", !state.authRequired);
+      $("toggleToken").classList.toggle("hidden", !state.authRequired);
       pill.className = "pill ok";
-      pill.textContent = `ok • provider: ${d.provider} • max_steps: ${d.max_steps}`;
+      pill.textContent = `ok • provider: ${d.provider} • max_steps: ${d.max_steps}` +
+        (state.authRequired ? "" : " • local dev (no token)");
     } catch (e) {
       pill.className = "pill err";
       pill.textContent = `unreachable (${e.message})`;
@@ -547,7 +552,9 @@
     const instruction = $("instruction").value.trim();
     const model = $("model").value.trim();
     if (!instruction) return showFormError("Please enter an instruction.");
-    if (!$("apiToken").value.trim()) return showFormError("Please enter your API_TOKEN in the top bar.");
+    if (state.authRequired && !$("apiToken").value.trim()) {
+      return showFormError("Please enter your API_TOKEN in the top bar.");
+    }
 
     $("submitBtn").disabled = true;
     try {

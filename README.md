@@ -169,7 +169,8 @@ Settings can be passed as environment variables or as `KEY=VALUE` lines in `$ENV
 
 | Variable | Default | Description |
 |---|---|---|
-| `API_TOKEN` | *(required)* | Bearer token for `/jobs` endpoints |
+| `API_TOKEN` | *(required unless `ALLOW_NO_AUTH=1`)* | Bearer token for `/jobs` endpoints |
+| `ALLOW_NO_AUTH` | `0` | Set to `1` (with `API_TOKEN` unset) to disable auth for localhost-only dev (`127.0.0.1`) |
 | `PORT` | `8000` | HTTP listen port |
 | `DATA_DIR` | system temp dir | Parent directory for per-job `in/` and `out/` folders |
 | `JOB_TTL` | `3600` | Seconds before finished jobs and their files are deleted |

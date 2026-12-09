@@ -33,6 +33,7 @@ def load_env_file():
 load_env_file()
 CFG = {
     "token": os.environ.get("API_TOKEN", ""),
+    "allow_no_auth": os.environ.get("ALLOW_NO_AUTH", "") == "1",
     "provider": os.environ.get("LLM_PROVIDER") or ("anthropic" if os.environ.get("ANTHROPIC_API_KEY") else "openai"),
     "max_steps": int(os.environ.get("MAX_STEPS", "8")),
     "timeout": int(os.environ.get("SANDBOX_TIMEOUT", "60")),
@@ -395,6 +396,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def authed(self):
+        if not CFG["token"] and CFG["allow_no_auth"]:
+            return True
         got = self.headers.get("authorization", "")
         if CFG["token"] and hmac.compare_digest(got.encode(), f"Bearer {CFG['token']}".encode()):
             return True
@@ -449,7 +452,8 @@ class Handler(BaseHTTPRequestHandler):
             with open(ui_path, "rb") as f:
                 return self.reply(200, raw=f.read(), ctype="text/html; charset=utf-8")
         if path == "/healthz":
-            return self.reply(200, {"ok": True, "provider": CFG["provider"], "max_steps": CFG["max_steps"]})
+            return self.reply(200, {"ok": True, "provider": CFG["provider"], "max_steps": CFG["max_steps"],
+                                    "auth_required": bool(CFG["token"] or not CFG["allow_no_auth"])})
         m = re.fullmatch(r"/jobs/([0-9a-f]{32})(/result)?", path)
         if not m:
             return self.reply(404, {"error": "not found"})
@@ -478,12 +482,15 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    if not CFG["token"]:
-        sys.exit("API_TOKEN must be set")
+    if not CFG["token"] and not CFG["allow_no_auth"]:
+        sys.exit("API_TOKEN must be set (or set ALLOW_NO_AUTH=1 for localhost-only dev)")
     threading.Thread(target=janitor, daemon=True).start()
     port = int(os.environ.get("PORT", "8000"))
-    print(f"docx agent on :{port}, provider={CFG['provider']}, max_steps={CFG['max_steps']}", flush=True)
-    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
+    host = os.environ.get("HOST") or ("127.0.0.1" if (not CFG["token"] and CFG["allow_no_auth"]) else "0.0.0.0")
+    auth_mode = "token" if CFG["token"] else "no-auth (localhost only)"
+    print(f"docx agent on {host}:{port}, provider={CFG['provider']}, auth={auth_mode}, max_steps={CFG['max_steps']}",
+          flush=True)
+    ThreadingHTTPServer((host, port), Handler).serve_forever()
 
 
 if __name__ == "__main__":
