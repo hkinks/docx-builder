@@ -10,7 +10,7 @@ from docx.text.paragraph import Paragraph
 
 __all__ = ["replace_text_preserving_runs", "replace_everywhere", "insert_paragraph_after",
            "delete_block", "set_cell_shading", "add_page_number_field", "add_toc", "add_comment",
-           "find_paragraphs", "tracked_insert", "tracked_delete_run", "iter_blocks", "outline"]
+           "set_table_borders", "find_paragraphs", "tracked_insert", "tracked_delete_run", "iter_blocks", "outline"]
 
 
 def replace_text_preserving_runs(paragraph, old, new):
@@ -73,6 +73,21 @@ def set_cell_shading(cell, fill_hex):
     shd = OxmlElement("w:shd")
     shd.set(qn("w:val"), "clear"); shd.set(qn("w:color"), "auto"); shd.set(qn("w:fill"), fill_hex)
     tcPr.append(shd)
+
+
+def set_table_borders(table, visible=True, size=4, color="auto"):
+    """Show (single line, size in 1/8 pt) or hide all borders of a table, incl. inner lines."""
+    tblPr = table._tbl.tblPr
+    for old in tblPr.findall(qn("w:tblBorders")):
+        tblPr.remove(old)
+    borders = OxmlElement("w:tblBorders")
+    for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        el = OxmlElement(f"w:{edge}")
+        el.set(qn("w:val"), "single" if visible else "nil")
+        if visible:
+            el.set(qn("w:sz"), str(size)); el.set(qn("w:space"), "0"); el.set(qn("w:color"), color)
+        borders.append(el)
+    tblPr.append(borders)
 
 
 def _field(paragraph, instr, placeholder):

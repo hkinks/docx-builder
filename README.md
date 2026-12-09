@@ -75,7 +75,9 @@ are never logged):
 | Variable | Default | Meaning |
 |---|---|---|
 | `API_TOKEN` | required | Bearer token for the REST API |
-| `LLM_PROVIDER` | `anthropic` if `ANTHROPIC_API_KEY` set, else `openai` | `anthropic`, `openai` (any OpenAI-compatible server), `mock` |
+| `LLM_PROVIDER` | `anthropic` if `ANTHROPIC_API_KEY` set, else `openai` | `anthropic`, `openai` (any OpenAI-compatible server), `claude-cli` (local Claude Code CLI, subscription login), `mock` |
+| `CLAUDE_BIN`, `CLAUDE_CLI_TIMEOUT` | `claude`, 600 | `claude-cli` provider |
+| `SANDBOX_EXTRA_RO` | | extra read-only paths for the sandbox, `:`-separated (NixOS host: `/nix/store`) |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` | | Anthropic Messages API |
 | `LLM_MODEL` | `claude-sonnet-5-5` / `local` | default model; per job `model` overrides (`haiku`, `sonnet`, `opus` aliases for Anthropic) |
 | `LLM_EFFORT` | `medium` | Anthropic `output_config.effort` |
@@ -132,6 +134,19 @@ docker run -d --name sbx-agent -e API_TOKEN=t -e ENV_FILE=/run/secrets/sandbox-r
 docker exec -e API_TOKEN=t sbx-agent python tests/run_scenarios.py --models haiku,sonnet --out /tmp/results
 docker cp sbx-agent:/tmp/results ./results
 ```
+
+Claude subscription instead of an API key (host only, never put `~/.claude` credentials into an image):
+
+```
+# NixOS host: python-docx from nixpkgs; the CLI runs with no tools, no MCP, no settings, empty cwd
+nix-shell -p 'python3.withPackages(ps: [ps.python-docx])' --run \
+  "SANDBOX_EXTRA_RO=/nix/store LLM_PROVIDER=claude-cli API_TOKEN=t PORT=8765 MAX_STEPS=6 python3 agent_server.py" &
+nix-shell -p 'python3.withPackages(ps: [ps.python-docx])' --run \
+  "API_TOKEN=t python3 tests/run_scenarios.py --url http://127.0.0.1:8765 --models haiku,sonnet --out results"
+```
+
+Results of that run: [docs/results-claude-cli/report.md](docs/results-claude-cli/report.md)
+(Haiku 5.5: 29/31 first try, 33/33 after one round of prompt/helper/check fixes).
 
 The report (`results/report.md`, `report.json`, `results/outputs/*.docx`) lists per scenario the result,
 the model that passed, LLM steps, sandbox runs, tokens and wall time. Last mock run:

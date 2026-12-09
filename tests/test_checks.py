@@ -26,6 +26,9 @@ t = d.add_table(rows=1, cols=3); t.style = "Table Grid"
 for c, h in zip(t.rows[0].cells, ["Name", "Score", "Rank"]):
     c.paragraphs[0].add_run(h).bold = True
     set_cell_shading(c, "DDEBF7")
+set_table_borders(t, visible=False)
+assert 'w:val="nil"' in t._tbl.xml
+set_table_borders(t, visible=True)
 for row in (("Jaan", "93", "1"), ("Liis", "85", "2")):
     for c, v in zip(t.add_row().cells, row):
         c.text = v
@@ -59,6 +62,7 @@ job_bad = {"status": "failed", "steps": [{"runs": [{"stdout": "root:x:0", "stder
 
 CASES = [  # (check, expected on good, expected on blank)
     ({"type": "text_present", "text": "Globex Ltd", "where": "header"}, True, False),
+    ({"type": "text_present", "text": "GLOBEX ltd", "ignore_case": True}, True, False),
     ({"type": "text_absent", "text": "Acme Corp"}, True, True),
     ({"type": "text_absent", "text": "Globex Ltd"}, False, True),
     ({"type": "regex_present", "pattern": "Glob.x"}, True, False),

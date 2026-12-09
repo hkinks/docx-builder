@@ -1,0 +1,307 @@
+{
+ "provider": "claude-cli",
+ "models": "haiku,sonnet",
+ "results": [
+  {
+   "id": "create_cv_two_column",
+   "category": "create",
+   "result": "pass",
+   "passed_with": "claude-haiku-5-5",
+   "attempts": [
+    {
+     "model": "claude-haiku-5-5",
+     "status": "done",
+     "error": null,
+     "ok": true,
+     "steps": 2,
+     "sandbox_runs": 1,
+     "usage": {
+      "input_tokens": 8297,
+      "output_tokens": 2180,
+      "cost_usd": 0.0023
+     },
+     "seconds": 12.0,
+     "checks": [
+      {
+       "check": {
+        "type": "status",
+        "expected": [
+         "done"
+        ]
+       },
+       "ok": true,
+       "detail": "status done in ['done']"
+      },
+      {
+       "check": {
+        "type": "table",
+        "cols": 2
+       },
+       "ok": true,
+       "detail": "table 1x2 header=['CONTACT\\nTallinn, Estonia\\n+372 5123 4567\\nmari.maasikas@example.com\\nlinkedin.com/in/marimaasikas\\nSKILLS\\nProject management\\nData analysis (Python, SQL)\\nStakeholder communication\\nAgile / Scrum\\nTechnical writing\\nEstonian (native), English (fluent)\\nLANGUAGES\\nEstonian: native\\nEnglish: fluent (C1)\\nFinnish: intermediate (B1)', 'EXPERIENCE\\nSenior Project Manager\\nNorthwind Solutions, Tallinn  |  2021 \u2013 present\\nLed a team of 8 across three concurrent software delivery projects.\\nCut average release cycle time by 30% through process redesign.\\nServe as main liaison between engineering and key clients.\\nData Analyst\\nBaltic Retail Group, Tartu  |  2018 \u2013 2021\\nBuilt automated reporting dashboards used by regional managers.\\nAnalysed sales data to support pricing decisions across 5 markets.\\nEDUCATION\\nMSc, Information Systems Management\\nUniversity of Tartu  |  2016 \u2013 2018\\nThesis on applied machine learning for demand forecasting.\\nBSc, Business Informatics\\nTallinn University of Technology  |  2012 \u2013 2016']"
+      },
+      {
+       "check": {
+        "type": "text_present",
+        "text": "Experience",
+        "ignore_case": true
+       },
+       "ok": true,
+       "detail": "'Experience' in all (any case)"
+      },
+      {
+       "check": {
+        "type": "text_present",
+        "text": "Education",
+        "ignore_case": true
+       },
+       "ok": true,
+       "detail": "'Education' in all (any case)"
+      },
+      {
+       "check": {
+        "type": "text_present",
+        "text": "Mari Maasikas"
+       },
+       "ok": true,
+       "detail": "'Mari Maasikas' in all"
+      }
+     ],
+     "job_log": [
+      {
+       "step": 1,
+       "model_text": "```python\nimport docx\nfrom docx.shared import Pt, Cm, RGBColor\nfrom docx.enum.text import WD_ALIGN_PARAGRAPH\nfrom docx.enum.table import WD_TABLE_ALIGNMENT\nfrom docxhelpers import *\n\ndoc = docx.Document()\n\nsec = doc.sections[0]\nsec.page_width, sec.page_height = Cm(21.0), Cm(29.7)\nsec.left_margin = sec.right_margin = Cm(1.8)\nsec.top_margin = sec.bottom_margin = Cm(1.5)\n\nnormal = doc.styles[\"Normal\"]\nnormal.font.name = \"Calibri\"\nnormal.font.size = Pt(10)\nnormal.paragraph_format.space_after = Pt(2)",
+       "runs": [
+        {
+         "code": "import docx\nfrom docx.shared import Pt, Cm, RGBColor\nfrom docx.enum.text import WD_ALIGN_PARAGRAPH\nfrom docx.enum.table import WD_TABLE_ALIGNMENT\nfrom docxhelpers import *\n\ndoc = docx.Document()\n\nsec = doc.sections[0]\nsec.page_width, sec.page_height = Cm(21.0), Cm(29.7)\nsec.left_margin = sec.right_margin = Cm(1.8)\nsec.top_margin = sec.bottom_margin = Cm(1.5)\n\nnormal = doc.styles[\"Normal\"]\nnormal.font.name = \"Calibri\"\nnormal.font.size = Pt(10)\nnormal.paragraph_format.space_after = Pt(2)\n\nACCENT = RGBColor(0x1F, 0x3A, 0x5F)\n\ndef section_heading(cell, text):\n    p = cell.add_paragraph()\n    p.paragraph_format.space_before = Pt(8)\n    p.paragraph_format.space_after = Pt(3)\n    r = p.add_run(text.upper())\n    r.bold = True\n    r.font.size = Pt(11)\n    r.font.color.rgb = ACCENT\n    return p\n\ndef body(cell, text, bold=False, size=None, color=None):\n    p = cell.add_paragraph()\n    p.paragraph_format.space_after = Pt(2)\n    r = p.add_run(text)\n    r.bold = bold\n    if size:\n        r.font.size = Pt(size)\n    if color:\n        r.font.color.rgb = color\n    return p\n\ndef bullet(cell, text):\n    p = cell.add_paragraph(style=\"List Bullet\")\n    p.paragraph_format.space_after = Pt(1)\n    p.add_run(text)\n    return p\n\ndef entry(cell, title, subtitle, dates, bullets):\n    p = cell.add_paragraph()\n    p.paragraph_format.space_before = Pt(4)\n    p.paragraph_format.space_after = Pt(0)\n    r = p.add_run(title)\n    r.bold = True\n    p2 = cell.add_paragraph()\n    p2.paragraph_format.space_after = Pt(1)\n    r2 = p2.add_run(f\"{subtitle}  |  {dates}\")\n    r2.italic = True\n    r2.font.size = Pt(9)\n    for b in bullets:\n        bullet(cell, b)\n\n# Name header (paragraph above the table)\nname = doc.add_paragraph()\nname.alignment = WD_ALIGN_PARAGRAPH.LEFT\nnr = name.add_run(\"Mari Maasikas\")\nnr.bold = True\nnr.font.size = Pt(22)\nnr.font.color.rgb = ACCENT\nname.paragraph_format.space_after = Pt(4)\n\ntable = doc.add_table(rows=1, cols=2)\ntable.alignment = WD_TABLE_ALIGNMENT.CENTER\ntable.autofit = False\nset_table_borders(table, visible=False)\n\nleft, right = table.rows[0].cells\nleft.width = Cm(6.0)\nright.width = Cm(11.4)\nfor col, w in zip(table.columns, (Cm(6.0), Cm(11.4))):\n    col.width = w\n\n# Left column: contact and skills\nleft.paragraphs[0].text = \"\"\nlp = left.paragraphs[0]\nlr = lp.add_run(\"CONTACT\")\nlr.bold = True\nlr.font.size = Pt(11)\nlr.font.color.rgb = ACCENT\nlp.paragraph_format.space_after = Pt(3)\nbody(left, \"Tallinn, Estonia\")\nbody(left, \"+372 5123 4567\")\nbody(left, \"mari.maasikas@example.com\")\nbody(left, \"linkedin.com/in/marimaasikas\")\n\nsection_heading(left, \"Skills\")\nfor s in [\"Project management\", \"Data analysis (Python, SQL)\",\n          \"Stakeholder communication\", \"Agile / Scrum\",\n          \"Technical writing\", \"Estonian (native), English (fluent)\"]:\n    bullet(left, s)\n\nsection_heading(left, \"Languages\")\nbody(left, \"Estonian: native\")\nbody(left, \"English: fluent (C1)\")\nbody(left, \"Finnish: intermediate (B1)\")\n\n# Right column: experience and education\nrp = right.paragraphs[0]\nrr = rp.add_run(\"EXPERIENCE\")\nrr.bold = True\nrr.font.size = Pt(11)\nrr.font.color.rgb = ACCENT\nrp.paragraph_format.space_after = Pt(3)\n\nentry(right, \"Senior Project Manager\", \"Northwind Solutions, Tallinn\",\n      \"2021 \u2013 present\",\n      [\"Led a team of 8 across three concurrent software delivery projects.\",\n       \"Cut average release cycle time by 30% through process redesign.\",\n       \"Serve as main liaison between engineering and key clients.\"])\n\nentry(right, \"Data Analyst\", \"Baltic Retail Group, Tartu\",\n      \"2018 \u2013 2021\",\n      [\"Built automated reporting dashboards used by regional managers.\",\n       \"Analysed sales data to support pricing decisions across 5 markets.\"])\n\nsection_heading(right, \"Education\")\nentry(right, \"MSc, Information Systems Management\", \"University of Tartu\",\n      \"2016 \u2013 2018\",\n      [\"Thesis on applied machine learning for demand forecasting.\"])\nentry(right, \"BSc, Business Informatics\", \"Tallinn University of Technology\",\n      \"2012 \u2013 2016\", [])\n\n",
+         "exit_code": 0,
+         "timed_out": false,
+         "stdout": "Created one-page CV for Mari Maasikas: two-column borderless table, left = contact/skills/languages, right = experience/education.\n",
+         "stderr": "[sandbox] landlock_abi=7 seccomp=on\n",
+         "outputs": [
+          {
+           "file": "output.docx",
+           "ok": true,
+           "problems": []
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "step": 2,
+       "model_text": "DONE: The one-page CV for Mari Maasikas was created as a borderless two-column table, with contact, skills, and languages on the left and experience and education on the right. The run succeeded and validation reported no problems.",
+       "runs": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "create_lists",
+   "category": "create",
+   "result": "pass",
+   "passed_with": "claude-haiku-5-5",
+   "attempts": [
+    {
+     "model": "claude-haiku-5-5",
+     "status": "done",
+     "error": null,
+     "ok": true,
+     "steps": 2,
+     "sandbox_runs": 1,
+     "usage": {
+      "input_tokens": 6766,
+      "output_tokens": 655,
+      "cost_usd": 0.00078
+     },
+     "seconds": 7.0,
+     "checks": [
+      {
+       "check": {
+        "type": "status",
+        "expected": [
+         "done"
+        ]
+       },
+       "ok": true,
+       "detail": "status done in ['done']"
+      },
+      {
+       "check": {
+        "type": "style_used",
+        "style": "List Bullet",
+        "min": 4
+       },
+       "ok": true,
+       "detail": "4 paragraphs with style 'List Bullet' (>= 4)"
+      },
+      {
+       "check": {
+        "type": "style_used",
+        "style": "List Bullet 2",
+        "min": 2
+       },
+       "ok": true,
+       "detail": "2 paragraphs with style 'List Bullet 2' (>= 2)"
+      },
+      {
+       "check": {
+        "type": "style_used",
+        "style": "List Number",
+        "min": 5
+       },
+       "ok": true,
+       "detail": "5 paragraphs with style 'List Number' (>= 5)"
+      }
+     ],
+     "job_log": [
+      {
+       "step": 1,
+       "model_text": "```python\nimport docx\nfrom docxhelpers import *\n\ndoc = docx.Document()\ndoc.add_heading(\"Server setup\", level=1)\n\ndoc.add_paragraph(\"Prerequisites\", style=\"Heading 2\")\nprereqs = [\n    \"A server running a supported Linux distribution\",\n    \"Root or sudo access to the server (with SSH key authentication configured)\",\n    \"A stable network connection and a static IP address\",\n    \"A domain name pointed at the server's IP address\",\n]\nfor i, text in enumerate(prereqs):\n    doc.add_paragraph(text, styl",
+       "runs": [
+        {
+         "code": "import docx\nfrom docxhelpers import *\n\ndoc = docx.Document()\ndoc.add_heading(\"Server setup\", level=1)\n\ndoc.add_paragraph(\"Prerequisites\", style=\"Heading 2\")\nprereqs = [\n    \"A server running a supported Linux distribution\",\n    \"Root or sudo access to the server (with SSH key authentication configured)\",\n    \"A stable network connection and a static IP address\",\n    \"A domain name pointed at the server's IP address\",\n]\nfor i, text in enumerate(prereqs):\n    doc.add_paragraph(text, style=\"List Bullet\")\n    if i == 1:\n        doc.add_paragraph(\"Login via SSH key pair; password login disabled\", style=\"List Bullet 2\")\n        doc.add_paragraph(\"Sudo group membership confirmed for the admin user\", style=\"List Bullet 2\")\n\ndoc.add_paragraph(\"Installation steps\", style=\"Heading 2\")\nsteps = [\n    \"Update the package index and upgrade installed packages\",\n    \"Create a dedicated administrative user and grant sudo rights\",\n    \"Install and enable the required web server and firewall packages\",\n    \"Configure the firewall to allow SSH, HTTP, and HTTPS traffic only\",\n    \"Verify the installation by checking service status and reachability\",\n]\nfor text in steps:\n    doc.add_paragraph(text, style=\"List Number\")\n\nassert len(prereqs) == 4\nassert len(steps) == 5\n\ndoc.core_properties.title = \"Server setup\"\ndoc.save(OUTPUT_DOCX)\nprint(\"Created 'Server setup' with 4 prerequisite bullets (2nd item has 2 sub-bullets) and 5 numbered installation steps.\")\n",
+         "exit_code": 0,
+         "timed_out": false,
+         "stdout": "Created 'Server setup' with 4 prerequisite bullets (2nd item has 2 sub-bullets) and 5 numbered installation steps.\n",
+         "stderr": "[sandbox] landlock_abi=7 seccomp=on\n",
+         "outputs": [
+          {
+           "file": "output.docx",
+           "ok": true,
+           "problems": []
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "step": 2,
+       "model_text": "DONE: I created the \"Server setup\" document with a \"Prerequisites\" heading and 4 bullets, where the second bullet has two nested sub-bullets, followed by an \"Installation steps\" heading and a numbered list of 5 steps. The file passed validation with no problems.",
+       "runs": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "create_memo",
+   "category": "create",
+   "result": "pass",
+   "passed_with": "claude-haiku-5-5",
+   "attempts": [
+    {
+     "model": "claude-haiku-5-5",
+     "status": "done",
+     "error": null,
+     "ok": true,
+     "steps": 2,
+     "sandbox_runs": 1,
+     "usage": {
+      "input_tokens": 6894,
+      "output_tokens": 1550,
+      "cost_usd": 0.00126
+     },
+     "seconds": 10.0,
+     "checks": [
+      {
+       "check": {
+        "type": "status",
+        "expected": [
+         "done"
+        ]
+       },
+       "ok": true,
+       "detail": "status done in ['done']"
+      },
+      {
+       "check": {
+        "type": "heading",
+        "text": "Memo"
+       },
+       "ok": true,
+       "detail": "heading 'Memo' level=None"
+      },
+      {
+       "check": {
+        "type": "text_present",
+        "text": "To:"
+       },
+       "ok": true,
+       "detail": "'To:' in all"
+      },
+      {
+       "check": {
+        "type": "text_present",
+        "text": "From:"
+       },
+       "ok": true,
+       "detail": "'From:' in all"
+      },
+      {
+       "check": {
+        "type": "text_present",
+        "text": "Subject:"
+       },
+       "ok": true,
+       "detail": "'Subject:' in all"
+      },
+      {
+       "check": {
+        "type": "regex_present",
+        "pattern": "12 December 2026|2026-12-12"
+       },
+       "ok": true,
+       "detail": "/12 December 2026|2026-12-12/ in all"
+      },
+      {
+       "check": {
+        "type": "paragraph_count",
+        "min": 4,
+        "max": 25
+       },
+       "ok": true,
+       "detail": "7 non-empty paragraphs in [4, 25]"
+      },
+      {
+       "check": {
+        "type": "page_breaks",
+        "min": 0
+       },
+       "ok": true,
+       "detail": "0 page breaks/sections (>= 0)"
+      }
+     ],
+     "job_log": [
+      {
+       "step": 1,
+       "model_text": "```python\nimport docx\nfrom docx.shared import Pt, Cm\n\ndoc = docx.Document()\nsec = doc.sections[0]\nsec.left_margin = sec.right_margin = Cm(2.5)\nsec.top_margin = sec.bottom_margin = Cm(2.5)\n\ndoc.add_heading(\"Memo\", level=0)\n\nheader_lines = [\n    (\"To:\", \"All Staff\"),\n    (\"From:\", \"IT Team\"),\n    (\"Date:\", \"9 December 2026\"),\n    (\"Subject:\", \"VPN maintenance on Saturday 12 December 2026, 08:00 to 12:00\"),\n]\nfor label, value in header_lines:\n    p = doc.add_paragraph()\n    p.paragraph_format.space",
+       "runs": [
+        {
+         "code": "import docx\nfrom docx.shared import Pt, Cm\n\ndoc = docx.Document()\nsec = doc.sections[0]\nsec.left_margin = sec.right_margin = Cm(2.5)\nsec.top_margin = sec.bottom_margin = Cm(2.5)\n\ndoc.add_heading(\"Memo\", level=0)\n\nheader_lines = [\n    (\"To:\", \"All Staff\"),\n    (\"From:\", \"IT Team\"),\n    (\"Date:\", \"9 December 2026\"),\n    (\"Subject:\", \"VPN maintenance on Saturday 12 December 2026, 08:00 to 12:00\"),\n]\nfor label, value in header_lines:\n    p = doc.add_paragraph()\n    p.paragraph_format.space_after = Pt(2)\n    r = p.add_run(label + \" \")\n    r.bold = True\n    p.add_run(value)\n\ndoc.add_paragraph()\n\nbody = [\n    \"The VPN will be unavailable for scheduled maintenance on Saturday 12 December 2026, \"\n    \"from 08:00 to 12:00. During this window, remote access to internal systems will not be possible.\",\n    \"Please plan your work accordingly and save all files before the maintenance begins. \"\n    \"If you need remote access during this period, contact the IT Service Desk in advance. \"\n    \"Thank you for your patience while we carry out this work.\",\n]\nassert len(body) == 2\n\nfor text in body:\n    p = doc.add_paragraph(text)\n    p.paragraph_format.space_after = Pt(8)\n\ndoc.save(OUTPUT_DOCX)\nprint(\"Created a one-page IT memo with a Memo title, To/From/Date/Subject lines, and two body paragraphs announcing the VPN maintenance window on Saturday 12 December 2026, 08:00 to 12:00.\")\n",
+         "exit_code": 0,
+         "timed_out": false,
+         "stdout": "Created a one-page IT memo with a Memo title, To/From/Date/Subject lines, and two body paragraphs announcing the VPN maintenance window on Saturday 12 December 2026, 08:00 to 12:00.\n",
+         "stderr": "[sandbox] landlock_abi=7 seccomp=on\n",
+         "outputs": [
+          {
+           "file": "output.docx",
+           "ok": true,
+           "problems": []
+          }
+         ]
+        }
+       ]
+      },
+      {
+       "step": 2,
+       "model_text": "DONE. The memo is saved as `output.docx`: a \"Memo\" title, To/From/Date/Subject lines, and two body paragraphs announcing the VPN maintenance on Saturday 12 December 2026 from 08:00 to 12:00.",
+       "runs": []
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

@@ -55,8 +55,10 @@ def _headings(doc, level=None):
     return hs
 
 
-def text_present(ctx, text, where="all"):
-    return text in _text(ctx["doc"], where), f"{text!r} in {where}"
+def text_present(ctx, text, where="all", ignore_case=False):
+    hay = _text(ctx["doc"], where)
+    ok = text.lower() in hay.lower() if ignore_case else text in hay
+    return ok, f"{text!r} in {where}" + (" (any case)" if ignore_case else "")
 
 
 def text_absent(ctx, text, where="all"):

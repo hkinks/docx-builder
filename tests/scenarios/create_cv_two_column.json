@@ -16,11 +16,13 @@
   },
   {
    "type": "text_present",
-   "text": "Experience"
+   "text": "Experience",
+   "ignore_case": true
   },
   {
    "type": "text_present",
-   "text": "Education"
+   "text": "Education",
+   "ignore_case": true
   },
   {
    "type": "text_present",

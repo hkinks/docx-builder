@@ -40,6 +40,7 @@ CFG = {
     "helpers": os.environ.get("HELPERS_DIR", os.path.join(HERE, "sandbox_lib")),
     "data": os.environ.get("DATA_DIR", tempfile.gettempdir()),
     "docx_version": os.environ.get("DOCX_VERSION", "1.2.0"),
+    "extra_ro": [p for p in os.environ.get("SANDBOX_EXTRA_RO", "").split(":") if p],  # e.g. /nix/store
 }
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 TOOL_DESC = ("Run a complete Python script in the sandbox. INPUT_DOCX, OUTPUT_DOCX and INPUT_DIR are "
@@ -132,6 +133,65 @@ class OpenAICompat:
             self.msgs.append({"role": "user", "content": note})
 
 
+class ClaudeCLI:
+    """Claude Code CLI in headless mode (`claude -p`), e.g. with a Claude subscription login.
+
+    No native tool calling: text protocol (one ```python block = run it, DONE = finished). Stateless:
+    the whole transcript is resent each turn (no session files, nothing to resume). Claude Code's own
+    tools, MCP servers, settings, hooks and plugins are disabled; runs in an empty temp cwd.
+    """
+    PROTOCOL = ("\n\n## Tool protocol for this session\nYou cannot call tools directly. To execute code, reply "
+                "with exactly one fenced ```python block containing the complete script (the run_python tool); "
+                "text outside the block is ignored. You will get the result in the next user turn. When the "
+                "last run succeeded and validation shows no problems, reply with DONE and a one-sentence "
+                "summary, without any code block.")
+
+    def __init__(self, system, user, model=None):
+        self.system = system + self.PROTOCOL
+        self.turns = [("user", user)]
+        self.model = model or os.environ.get("LLM_MODEL", "claude-haiku-5-5")
+        self.usage = {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
+        self.cwd = tempfile.mkdtemp(prefix="claude-cli-")
+
+    def _prompt(self):
+        if len(self.turns) == 1:
+            return self.turns[0][1]
+        parts = ["Conversation so far (you are the assistant; continue it with your next reply):"]
+        parts += [f"<{role}_turn>\n{text}\n</{role}_turn>" for role, text in self.turns]
+        return "\n\n".join(parts)
+
+    def next(self):
+        import subprocess
+        cmd = [os.environ.get("CLAUDE_BIN", "claude"), "-p", "--model", self.model, "--output-format", "json",
+               "--system-prompt", self.system, "--tools", "", "--strict-mcp-config",
+               "--mcp-config", '{"mcpServers":{}}', "--setting-sources", "", "--no-session-persistence",
+               "--effort", os.environ.get("LLM_EFFORT", "medium")]
+        r = subprocess.run(cmd, input=self._prompt(), capture_output=True, text=True, cwd=self.cwd,
+                           timeout=int(os.environ.get("CLAUDE_CLI_TIMEOUT", "600")))
+        try:
+            out = json.loads(r.stdout)
+        except ValueError:
+            raise RuntimeError(f"claude CLI failed (exit {r.returncode}): {r.stderr[-300:]}") from None
+        if out.get("is_error"):
+            raise RuntimeError(f"claude CLI error: {str(out.get('result'))[:300]}")
+        u = out.get("usage") or {}
+        self.usage["input_tokens"] += (u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0)
+                                       + u.get("cache_read_input_tokens", 0))
+        self.usage["output_tokens"] += u.get("output_tokens", 0)
+        self.usage["cost_usd"] = round(self.usage["cost_usd"] + (out.get("total_cost_usd") or 0), 5)
+        text = out.get("result") or ""
+        self.turns.append(("assistant", text))
+        m = re.search(r"```(?:python|py)?[ \t]*\n(.*?)```", text, re.S)
+        return text, ([(f"t{len(self.turns)}", m.group(1))] if m else [])
+
+    def results(self, results, note=None):
+        body = "\n\n".join(f"run_python result:\n{t}" for _, t in results)
+        self.turns.append(("user", (body + ("\n\n" + note if note else "")).strip()))
+
+    def __del__(self):
+        shutil.rmtree(getattr(self, "cwd", ""), ignore_errors=True)
+
+
 MODEL_ALIASES = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}
 
 
@@ -139,9 +199,9 @@ def make_llm(system, user, instruction, model=None):
     if CFG["provider"] == "mock":
         import mock_llm
         return mock_llm.MockLLM(system, user, instruction)
-    if CFG["provider"] == "anthropic":
+    if CFG["provider"] in ("anthropic", "claude-cli"):
         model = MODEL_ALIASES.get(model, model)
-    return {"anthropic": Anthropic, "openai": OpenAICompat}[CFG["provider"]](system, user, model)
+    return {"anthropic": Anthropic, "openai": OpenAICompat, "claude-cli": ClaudeCLI}[CFG["provider"]](system, user, model)
 
 
 # ------------------------------------------------------------------ agent loop
@@ -154,7 +214,7 @@ def preamble(in_dir, out_dir, has_input):
 def sandbox(job, code):
     return sandbox_run.run(preamble(job["in"], job["out"], job["has_input"]) + code, job["in"], job["out"],
                            timeout=CFG["timeout"], mem=CFG["mem_mb"] << 20, cap=64 << 10,
-                           extra_ro=[CFG["helpers"]])
+                           extra_ro=[CFG["helpers"]] + CFG["extra_ro"])
 
 
 def describe_input(job):

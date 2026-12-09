@@ -24,7 +24,8 @@ Plan and status: [plan.md](plan.md). Background: wiki page
 | R15 | System prompt in `prompts/system.md`: scope limits, python-docx 1.2.0 + lxml + stdlib only, preset paths, cheat sheet, one-script workflow, stop rule | file review; real-model runs (phase 5) |
 | R16 | Helper module `docxhelpers` preloaded (replace across runs, insert after, delete block, cell shading, PAGE/TOC fields, comments, tracked insert/delete, outline) | `tests/test_checks.py` builds a document with every helper; mock scenarios use them |
 | R17 | Scenario set (>= 25) covering text, formatting, tables, multi-page, modifications, adversarial, with automatic checks and a runner writing `report.md` + JSON (steps, tokens, time, model) | 33 scenarios in `tests/scenarios/`; `tests/test_checks.py` validates every check type |
-| R18 | Real-model testing starts with the cheapest model (Haiku 5.5) and escalates to Sonnet 5.5 only on failure | `run_scenarios.py --models haiku,sonnet` |
+| R18 | Real-model testing starts with the cheapest model (Haiku 5.5) and escalates to Sonnet 5.5 only on failure | `run_scenarios.py --models haiku,sonnet`; `docs/results-claude-cli/report.md` |
+| R19 | Provider `claude-cli`: local Claude Code CLI in headless mode with the subscription login; no Claude Code tools, MCP, settings, hooks, plugins, CLAUDE.md or memory in the prompt; credentials never copied into containers | leak probe in `docs/results-claude-cli/report.md` (no CLAUDE.md/memory, no tools; only the account email context block remains) |
 
 ## 2. Architecture
 
