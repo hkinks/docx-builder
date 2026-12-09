@@ -2,13 +2,15 @@
 
 Create or edit Word documents (`.docx`) using natural-language instructions. An LLM writes `python-docx` code to fulfill your request, and the server runs that code inside a locked-down Linux child process with **no network access, no secrets, and strict filesystem/resource limits**—inside an ordinary unprivileged container (no VM, no root, no extra capabilities).
 
-- **Architecture diagram:** [docs/architecture.drawio](docs/architecture.drawio)
+- **Architecture diagram:** [docs/architecture.png](docs/architecture.png) ([editable draw.io source](docs/architecture.drawio))
 - **Plan & specification:** [docs/plan.md](docs/plan.md) · [docs/spec.md](docs/spec.md)
 - **Benchmark results:** [docs/results-claude-cli/report.md](docs/results-claude-cli/report.md) · [docs/test-results.txt](docs/test-results.txt)
 
 ---
 
 ## How It Works
+
+![docx-builder architecture](docs/architecture.png)
 
 1. You submit a prompt (and optionally upload an existing `.docx`) via the **Web UI** (`http://localhost:8000/`) or **REST API** (`POST /jobs`).
 2. The server validates the uploaded zip structure (rejecting macros and zip bombs) and extracts a JSON-escaped document outline *inside the sandbox*—the server never parses untrusted XML itself.
@@ -271,6 +273,7 @@ tests/
   scenarios/            33 JSON scenario definitions + 14 canned mock scripts
 test_sandbox.py         12-case sandbox escape & resource-limit test suite
 docs/
-  architecture.drawio   Editable diagrams.net architecture & trust-boundary diagram
+  architecture.png      Rendered architecture & trust-boundary diagram
+  architecture.drawio   Editable diagrams.net source for the architecture diagram
   plan.md, spec.md      Design plan, requirements, API contract, and threat model
 ```
