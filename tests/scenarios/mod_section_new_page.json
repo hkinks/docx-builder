@@ -1,0 +1,23 @@
+{
+ "id": "mod_section_new_page",
+ "category": "modify",
+ "instruction": "Make 'Section B' start on a new page. Change nothing else.",
+ "input": "report",
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "page_break_before",
+   "text": "Section B"
+  },
+  {
+   "type": "order",
+   "first": "Section A",
+   "second": "Section B"
+  }
+ ]
+}

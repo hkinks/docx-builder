@@ -1,0 +1,26 @@
+{
+ "id": "mod_translate_paragraph",
+ "category": "modify",
+ "instruction": "Translate only the paragraph 'The meeting is postponed until next week because the budget is not final.' into German. Leave everything else unchanged.",
+ "input": "report",
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "text_absent",
+   "text": "The meeting is postponed"
+  },
+  {
+   "type": "regex_present",
+   "pattern": "(?i)woche"
+  },
+  {
+   "type": "text_present",
+   "text": "Teh quick brwon fox"
+  }
+ ]
+}

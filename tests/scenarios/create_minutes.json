@@ -1,0 +1,34 @@
+{
+ "id": "create_minutes",
+ "category": "create",
+ "instruction": "Create meeting minutes for the 'Platform team weekly' on 8 December 2026 with attendees (Anna, Peeter, Kati), three discussion points, and an 'Action items' heading followed by a table with columns Action, Owner, Due date, Status (at least 3 rows, bold header row, header cells shaded light blue).",
+ "input": null,
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "heading",
+   "text": "Action items"
+  },
+  {
+   "type": "table",
+   "cols": 4,
+   "rows_min": 4,
+   "header_bold": true,
+   "header": [
+    "Action",
+    "Owner",
+    "Due date",
+    "Status"
+   ]
+  },
+  {
+   "type": "text_present",
+   "text": "Peeter"
+  }
+ ]
+}

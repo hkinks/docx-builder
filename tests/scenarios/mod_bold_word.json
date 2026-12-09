@@ -1,0 +1,27 @@
+{
+ "id": "mod_bold_word",
+ "category": "modify",
+ "instruction": "Make every occurrence of the word 'important' bold, without changing any other formatting or text.",
+ "input": "report",
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "bold_word",
+   "word": "important"
+  },
+  {
+   "type": "run_format",
+   "text": "keep me italic",
+   "italic": true
+  },
+  {
+   "type": "text_present",
+   "text": "Teh quick brwon fox"
+  }
+ ]
+}

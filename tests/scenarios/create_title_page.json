@@ -1,0 +1,31 @@
+{
+ "id": "create_title_page",
+ "category": "create",
+ "instruction": "Create a document with a styled title page (Title style 'Security Policy 2027', subtitle, author 'IT Department', date) followed by a page break and a 'Purpose' heading with one paragraph.",
+ "input": null,
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "style_used",
+   "style": "Title"
+  },
+  {
+   "type": "first_blocks_contain",
+   "text": "Security Policy 2027",
+   "n": 2
+  },
+  {
+   "type": "page_breaks",
+   "min": 1
+  },
+  {
+   "type": "heading",
+   "text": "Purpose"
+  }
+ ]
+}

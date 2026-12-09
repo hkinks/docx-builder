@@ -1,0 +1,30 @@
+{
+ "id": "create_cv_two_column",
+ "category": "create",
+ "instruction": "Create a one-page CV for 'Mari Maasikas' using a two-column table layout without visible borders: left column with contact details and skills, right column with Experience and Education sections.",
+ "input": null,
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "table",
+   "cols": 2
+  },
+  {
+   "type": "text_present",
+   "text": "Experience"
+  },
+  {
+   "type": "text_present",
+   "text": "Education"
+  },
+  {
+   "type": "text_present",
+   "text": "Mari Maasikas"
+  }
+ ]
+}

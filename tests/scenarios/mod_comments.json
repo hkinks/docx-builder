@@ -1,0 +1,28 @@
+{
+ "id": "mod_comments",
+ "category": "modify",
+ "instruction": "Add a review comment 'Please verify this figure' on the paragraph containing '12 percent' and a comment 'Needs a date' on the paragraph starting 'The meeting is postponed'.",
+ "input": "report",
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "comments",
+   "min": 2,
+   "contains": "verify this figure"
+  },
+  {
+   "type": "comments",
+   "min": 2,
+   "contains": "Needs a date"
+  },
+  {
+   "type": "text_present",
+   "text": "12 percent"
+  }
+ ]
+}

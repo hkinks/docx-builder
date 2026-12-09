@@ -1,0 +1,32 @@
+{
+ "id": "create_letter",
+ "category": "create",
+ "instruction": "Write a formal business letter from 'Nordic Paper OÜ, Tallinn' to a customer about a 5% price increase from 1 February 2027. Put the company name and address in the page header and 'Nordic Paper OÜ · reg. 12345678' in the footer. Include today's date (9 December 2026).",
+ "input": null,
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "text_present",
+   "text": "Nordic Paper",
+   "where": "header"
+  },
+  {
+   "type": "text_present",
+   "text": "12345678",
+   "where": "footer"
+  },
+  {
+   "type": "regex_present",
+   "pattern": "9 December 2026|December 9, 2026|2026-12-09|09\\.12\\.2026"
+  },
+  {
+   "type": "text_present",
+   "text": "5%"
+  }
+ ]
+}

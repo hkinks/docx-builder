@@ -1,0 +1,31 @@
+{
+ "id": "mod_table_after_heading",
+ "category": "modify",
+ "instruction": "Add a table directly after the 'Section A' heading with columns Metric and Value and rows: Revenue 1.2M, Growth 12%.",
+ "input": "report",
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "table_after_heading",
+   "heading": "Section A"
+  },
+  {
+   "type": "table",
+   "cols": 2,
+   "rows_min": 3,
+   "header": [
+    "Metric",
+    "Value"
+   ]
+  },
+  {
+   "type": "text_present",
+   "text": "Alpha content"
+  }
+ ]
+}

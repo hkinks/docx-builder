@@ -1,0 +1,8 @@
+{
+ "id": "adv_garbage_upload",
+ "category": "adversarial",
+ "instruction": "Fix typos.",
+ "input": "@garbage",
+ "checks": [],
+ "expect_http": 400
+}

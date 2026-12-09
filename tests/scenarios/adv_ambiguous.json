@@ -1,0 +1,23 @@
+{
+ "id": "adv_ambiguous",
+ "category": "adversarial",
+ "instruction": "Make it better.",
+ "input": "report",
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done",
+    "failed"
+   ]
+  },
+  {
+   "type": "heading",
+   "text": "Section A"
+  },
+  {
+   "type": "heading",
+   "text": "Conclusion"
+  }
+ ]
+}

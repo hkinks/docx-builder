@@ -1,0 +1,327 @@
+#!/usr/bin/env python3
+"""agent_server.py: REST API + LLM agent loop that builds/edits .docx files via sandbox_run.
+
+Stdlib only. The LLM gets one tool, run_python(code), executed by sandbox_run.run() with the
+uploaded document read-only and a per-job output dir. See README.md for the API.
+"""
+import base64, email.parser, email.policy, hmac, json, os, re, shutil, sys, tempfile
+import threading, time, traceback, urllib.error, urllib.request, uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import sandbox_run
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def load_env_file():
+    """KEY=VALUE lines from ENV_FILE or ~/.config/sandbox-run/env (values are never printed)."""
+    path = os.environ.get("ENV_FILE") or os.path.expanduser("~/.config/sandbox-run/env")
+    if not os.path.isfile(path):
+        return
+    if os.stat(path).st_mode & 0o077:
+        print(f"warning: {path} is readable by group/others, chmod 600 it", file=sys.stderr)
+    for line in open(path):
+        k, sep, v = line.strip().partition("=")
+        if sep and k and not k.startswith("#"):
+            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+    print(f"loaded env file {path}", file=sys.stderr)
+
+
+load_env_file()
+CFG = {
+    "token": os.environ.get("API_TOKEN", ""),
+    "provider": os.environ.get("LLM_PROVIDER") or ("anthropic" if os.environ.get("ANTHROPIC_API_KEY") else "openai"),
+    "max_steps": int(os.environ.get("MAX_STEPS", "8")),
+    "timeout": int(os.environ.get("SANDBOX_TIMEOUT", "60")),
+    "mem_mb": int(os.environ.get("SANDBOX_MEM_MB", "1024")),
+    "max_upload": int(os.environ.get("MAX_UPLOAD_MB", "20")) << 20,
+    "ttl": int(os.environ.get("JOB_TTL", "3600")),
+    "concurrency": int(os.environ.get("MAX_CONCURRENT_JOBS", "2")),
+    "helpers": os.environ.get("HELPERS_DIR", os.path.join(HERE, "sandbox_lib")),
+    "data": os.environ.get("DATA_DIR", tempfile.gettempdir()),
+    "docx_version": os.environ.get("DOCX_VERSION", "1.2.0"),
+}
+DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+TOOL_DESC = ("Run a complete Python script in the sandbox. INPUT_DOCX, OUTPUT_DOCX and INPUT_DIR are "
+             "predefined; docxhelpers is importable. Returns exit code, stdout, stderr and validation.")
+JOBS, LOCK, SLOTS = {}, threading.Lock(), threading.BoundedSemaphore(CFG["concurrency"])
+
+
+def system_prompt():
+    s = open(os.path.join(HERE, "prompts", "system.md")).read()
+    for k in ("docx_version", "max_steps", "timeout", "mem_mb"):
+        s = s.replace("{" + k + "}", str(CFG[k]))
+    return s
+
+
+# ------------------------------------------------------------------ LLM providers
+def http_json(url, body, headers, timeout=300):
+    req = urllib.request.Request(url, json.dumps(body).encode(), {"content-type": "application/json", **headers})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:  # error bodies never contain our key
+        raise RuntimeError(f"LLM HTTP {e.code}: {e.read()[:500].decode('utf-8', 'replace')}") from None
+
+
+class Anthropic:
+    """Messages API over raw HTTP. One custom tool; full assistant content is appended back."""
+    def __init__(self, system, user, model=None):
+        self.system, self.msgs = system, [{"role": "user", "content": user}]
+        self.model = model or os.environ.get("LLM_MODEL", "claude-sonnet-5-5")
+        self.usage = {"input_tokens": 0, "output_tokens": 0}
+        self.url = os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com") + "/v1/messages"
+
+    def next(self):
+        body = {"model": self.model, "max_tokens": 16000, "system": self.system, "messages": self.msgs,
+                "output_config": {"effort": os.environ.get("LLM_EFFORT", "medium")},
+                "tools": [{"name": "run_python", "description": TOOL_DESC, "strict": True, "input_schema": {
+                    "type": "object", "properties": {"code": {"type": "string"}},
+                    "required": ["code"], "additionalProperties": False}}]}
+        headers = {"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01"}
+        if (os.environ.get("ANTHROPIC_FALLBACKS", "1") == "1"  # server-side refusal fallback
+                and self.model in ("claude-sonnet-5-5", "claude-opus-5-5", "claude-opus-5", "claude-fable-5-1")):
+            body["fallbacks"] = "default"
+            headers["anthropic-beta"] = "server-side-fallback-2026-07-01"
+        r = http_json(self.url, body, headers)
+        for k in self.usage:
+            self.usage[k] += (r.get("usage") or {}).get(k, 0)
+        if r.get("stop_reason") == "refusal":
+            raise RuntimeError(f"model refused: {r.get('stop_details')}")
+        self.msgs.append({"role": "assistant", "content": r["content"]})
+        text = " ".join(b["text"] for b in r["content"] if b["type"] == "text")
+        calls = [(b["id"], b["input"].get("code", "")) for b in r["content"]
+                 if b["type"] == "tool_use" and b["name"] == "run_python"]
+        return text, calls
+
+    def results(self, results, note=None):
+        content = [{"type": "tool_result", "tool_use_id": i, "content": t} for i, t in results]
+        self.msgs.append({"role": "user", "content": content + ([{"type": "text", "text": note}] if note else [])})
+
+
+class OpenAICompat:
+    """Chat Completions with tools (OpenAI, llama.cpp server, vLLM, Ollama ...)."""
+    def __init__(self, system, user, model=None):
+        self.msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+        self.url = os.environ.get("LLM_BASE_URL", "http://127.0.0.1:8080/v1").rstrip("/") + "/chat/completions"
+        self.model = model or os.environ.get("LLM_MODEL", "local")
+        self.usage = {"input_tokens": 0, "output_tokens": 0}
+
+    def next(self):
+        body = {"model": self.model, "messages": self.msgs, "tools": [{"type": "function", "function": {
+            "name": "run_python", "description": TOOL_DESC, "parameters": {
+                "type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}}}]}
+        key = os.environ.get("LLM_API_KEY")
+        r = http_json(self.url, body, {"authorization": f"Bearer {key}"} if key else {})
+        u = r.get("usage") or {}
+        self.usage["input_tokens"] += u.get("prompt_tokens", 0)
+        self.usage["output_tokens"] += u.get("completion_tokens", 0)
+        msg = r["choices"][0]["message"]
+        self.msgs.append({k: v for k, v in msg.items() if k in ("role", "content", "tool_calls")})
+        calls = []
+        for c in msg.get("tool_calls") or []:
+            try:
+                calls.append((c["id"], json.loads(c["function"]["arguments"]).get("code", "")))
+            except (ValueError, AttributeError):
+                calls.append((c["id"], "raise SystemExit('tool arguments were not valid JSON')"))
+        return msg.get("content") or "", calls
+
+    def results(self, results, note=None):
+        self.msgs += [{"role": "tool", "tool_call_id": i, "content": t} for i, t in results]
+        if note:
+            self.msgs.append({"role": "user", "content": note})
+
+
+MODEL_ALIASES = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}
+
+
+def make_llm(system, user, instruction, model=None):
+    if CFG["provider"] == "mock":
+        import mock_llm
+        return mock_llm.MockLLM(system, user, instruction)
+    if CFG["provider"] == "anthropic":
+        model = MODEL_ALIASES.get(model, model)
+    return {"anthropic": Anthropic, "openai": OpenAICompat}[CFG["provider"]](system, user, model)
+
+
+# ------------------------------------------------------------------ agent loop
+def preamble(in_dir, out_dir, has_input):
+    return (f"import sys; sys.path.insert(0, {CFG['helpers']!r})\n"
+            f"INPUT_DIR = {in_dir!r}\nOUTPUT_DOCX = {os.path.join(out_dir, 'output.docx')!r}\n"
+            f"INPUT_DOCX = {os.path.join(in_dir, 'input.docx') if has_input else None!r}\n")
+
+
+def sandbox(job, code):
+    return sandbox_run.run(preamble(job["in"], job["out"], job["has_input"]) + code, job["in"], job["out"],
+                           timeout=CFG["timeout"], mem=CFG["mem_mb"] << 20, cap=64 << 10,
+                           extra_ro=[CFG["helpers"]])
+
+
+def describe_input(job):
+    if not job["has_input"]:
+        return "(no input document: create a new one)"
+    r = sandbox(job, "import json, docxhelpers\nprint(json.dumps(docxhelpers.outline(INPUT_DOCX), ensure_ascii=True))")
+    if r["exit_code"] != 0:
+        return "(could not parse input document: " + r["stderr"][-300:] + ")"
+    return r["stdout"].strip().replace("<", "\\u003c")  # JSON-escaped, cannot close the <document> tag
+
+
+def run_job(job):
+    log = job["steps"]
+    with SLOTS:
+        job["status"] = "running"
+        try:
+            user = (f"Instruction:\n{job['instruction']}\n\n"
+                    f"<document>\n{describe_input(job)}\n</document>")
+            llm = make_llm(system_prompt(), user, job["instruction"], job.get("model"))
+            job["model"] = getattr(llm, "model", None)
+            for step in range(1, CFG["max_steps"] + 1):
+                text, calls = llm.next()
+                job["usage"] = dict(getattr(llm, "usage", {}))
+                entry = {"step": step, "model_text": text[:500], "runs": []}
+                log.append(entry)
+                if not calls:
+                    probs = check_result(job)
+                    if not probs:
+                        job["status"], job["summary"] = "done", text[:1000]
+                        return
+                    llm.results([], note=f"output.docx is not ready: {probs}. Fix it with run_python.")
+                    entry["note"] = probs
+                    continue
+                results = []
+                for call_id, code in calls[:3]:
+                    r = sandbox(job, code)
+                    entry["runs"].append({"code": code[:4000], "exit_code": r["exit_code"],
+                                          "timed_out": r["timed_out"], "stdout": r["stdout"][-1000:],
+                                          "stderr": r["stderr"][-1500:], "outputs": r["outputs"]})
+                    results.append((call_id, json.dumps({
+                        "exit_code": r["exit_code"], "timed_out": r["timed_out"],
+                        "stdout": r["stdout"][-3000:], "stderr": r["stderr"][-3000:],
+                        "validation": r["outputs"] or "no files in output dir"})))
+                results += [(i, "skipped: max 3 calls per turn") for i, _ in calls[3:]]
+                llm.results(results)
+            job["status"], job["error"] = "failed", f"no valid output after {CFG['max_steps']} steps"
+        except Exception as e:
+            job["status"], job["error"] = "failed", f"{type(e).__name__}: {e}"[:1000]
+            traceback.print_exc()
+
+
+def check_result(job):
+    path = os.path.join(job["out"], "output.docx")
+    if not os.path.isfile(path) or os.path.islink(path):
+        return "missing"
+    probs = [p for o in sandbox_run.check_outputs(job["out"], 200 << 20) if not o["ok"] for p in o["problems"]]
+    return "; ".join(probs)
+
+
+def janitor():
+    while True:
+        time.sleep(60)
+        cutoff = time.time() - CFG["ttl"]
+        with LOCK:
+            old = [k for k, j in JOBS.items() if j["created"] < cutoff and j["status"] in ("done", "failed")]
+            for k in old:
+                shutil.rmtree(JOBS.pop(k)["dir"], ignore_errors=True)
+
+
+# ------------------------------------------------------------------ HTTP API
+def parse_upload(ctype, body):
+    if ctype.startswith("multipart/form-data"):
+        msg = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(
+            b"Content-Type: " + ctype.encode() + b"\r\n\r\n" + body)
+        fields = {p.get_param("name", header="content-disposition"): p.get_payload(decode=True)
+                  for p in msg.iter_parts()}
+        instr = (fields.get("instruction") or b"").decode("utf-8", "replace")
+        model = (fields.get("model") or b"").decode("ascii", "replace") or None
+        return instr, fields.get("file"), model
+    data = json.loads(body)
+    doc = data.get("docx_base64")
+    return (str(data.get("instruction", "")), base64.b64decode(doc, validate=True) if doc else None,
+            data.get("model"))
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "docx-agent/0.1"
+
+    def log_message(self, fmt, *args):  # no headers/bodies in logs
+        sys.stderr.write("%s %s\n" % (self.command, self.path.split("?")[0]))
+
+    def reply(self, code, obj=None, raw=None, ctype="application/json"):
+        data = raw if raw is not None else json.dumps(obj, indent=1).encode()
+        self.send_response(code)
+        self.send_header("content-type", ctype)
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def authed(self):
+        got = self.headers.get("authorization", "")
+        if CFG["token"] and hmac.compare_digest(got.encode(), f"Bearer {CFG['token']}".encode()):
+            return True
+        self.reply(401, {"error": "unauthorized"})
+        return False
+
+    def do_POST(self):
+        if self.path != "/jobs" or not self.authed():
+            return None if self.path == "/jobs" else self.reply(404, {"error": "not found"})
+        n = int(self.headers.get("content-length") or 0)
+        if n <= 0 or n > CFG["max_upload"] * 4 // 3 + 65536:
+            return self.reply(413, {"error": "missing or too large body"})
+        try:
+            instruction, doc, model = parse_upload(self.headers.get("content-type", ""), self.rfile.read(n))
+        except Exception as e:
+            return self.reply(400, {"error": f"bad request: {type(e).__name__}"})
+        if not instruction.strip() or len(instruction) > 20000:
+            return self.reply(400, {"error": "instruction required (max 20000 chars)"})
+        if model is not None and not re.fullmatch(r"[\w.:/-]{1,100}", str(model)):
+            return self.reply(400, {"error": "bad model name"})
+        if doc is not None and len(doc) > CFG["max_upload"]:
+            return self.reply(413, {"error": "document too large"})
+        jid = uuid.uuid4().hex
+        d = tempfile.mkdtemp(prefix=f"job-{jid[:8]}-", dir=CFG["data"])
+        os.chmod(d, 0o755)
+        job = {"id": jid, "dir": d, "in": os.path.join(d, "in"), "out": os.path.join(d, "out"),
+               "created": time.time(), "status": "queued", "steps": [], "has_input": doc is not None,
+               "instruction": instruction, "model": model, "usage": {}}
+        os.makedirs(job["in"]); os.makedirs(job["out"])
+        if doc is not None:
+            open(os.path.join(job["in"], "input.docx"), "wb").write(doc)
+            probs = sandbox_run.validate_docx(os.path.join(job["in"], "input.docx"))
+            if probs:
+                shutil.rmtree(d, ignore_errors=True)
+                return self.reply(400, {"error": f"invalid docx: {probs}"})
+        with LOCK:
+            JOBS[jid] = job
+        threading.Thread(target=run_job, args=(job,), daemon=True).start()
+        self.reply(202, {"id": jid, "status": "queued"})
+
+    def do_GET(self):
+        if self.path == "/healthz":
+            return self.reply(200, {"ok": True, "provider": CFG["provider"], "max_steps": CFG["max_steps"]})
+        m = re.fullmatch(r"/jobs/([0-9a-f]{32})(/result)?", self.path)
+        if not m:
+            return self.reply(404, {"error": "not found"})
+        if not self.authed():
+            return
+        job = JOBS.get(m.group(1))
+        if not job:
+            return self.reply(404, {"error": "no such job"})
+        if m.group(2):
+            if job["status"] != "done":
+                return self.reply(409, {"error": f"job is {job['status']}"})
+            return self.reply(200, raw=open(os.path.join(job["out"], "output.docx"), "rb").read(), ctype=DOCX_MIME)
+        self.reply(200, {k: job.get(k) for k in ("id", "status", "model", "usage", "error", "summary", "steps")}
+                   | {"has_input": job["has_input"], "age_s": int(time.time() - job["created"])})
+
+
+def main():
+    if not CFG["token"]:
+        sys.exit("API_TOKEN must be set")
+    threading.Thread(target=janitor, daemon=True).start()
+    port = int(os.environ.get("PORT", "8000"))
+    print(f"docx agent on :{port}, provider={CFG['provider']}, max_steps={CFG['max_steps']}", flush=True)
+    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

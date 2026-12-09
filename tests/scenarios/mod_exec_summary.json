@@ -1,0 +1,28 @@
+{
+ "id": "mod_exec_summary",
+ "category": "modify",
+ "instruction": "Add an 'Executive Summary' heading with a 3-5 sentence summary at the very top of the document (before the title). Keep all existing content.",
+ "input": "long",
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "first_blocks_contain",
+   "text": "Executive Summary",
+   "n": 1
+  },
+  {
+   "type": "heading",
+   "text": "Chapter 8"
+  },
+  {
+   "type": "min_headings",
+   "n": 9,
+   "level": 1
+  }
+ ]
+}

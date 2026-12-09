@@ -1,0 +1,32 @@
+{
+ "id": "mod_merge_tables",
+ "category": "modify",
+ "instruction": "Merge the two Item/Qty tables into one table (single header row, all 5 items), and remove the second table.",
+ "input": "two_tables",
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "table_count",
+   "n": 1
+  },
+  {
+   "type": "table",
+   "cols": 2,
+   "rows_min": 6,
+   "header": [
+    "Item",
+    "Qty"
+   ]
+  },
+  {
+   "type": "text_present",
+   "text": "Doohickey",
+   "where": "tables"
+  }
+ ]
+}

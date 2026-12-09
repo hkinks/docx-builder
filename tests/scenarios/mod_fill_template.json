@@ -1,0 +1,31 @@
+{
+ "id": "mod_fill_template",
+ "category": "modify",
+ "instruction": "Fill the template placeholders: name = Jane Doe, date = 4 January 2027, amount = EUR 4,200.00 per month, signer = Hannes. Replace every {{...}} placeholder, including the header and table.",
+ "input": "template",
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "placeholders_absent"
+  },
+  {
+   "type": "text_present",
+   "text": "Jane Doe",
+   "where": "header"
+  },
+  {
+   "type": "text_present",
+   "text": "EUR 4,200.00",
+   "where": "tables"
+  },
+  {
+   "type": "text_present",
+   "text": "Dear Jane Doe,"
+  }
+ ]
+}

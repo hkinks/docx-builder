@@ -1,0 +1,23 @@
+{
+ "id": "mod_heading_style",
+ "category": "modify",
+ "instruction": "Change all headings (including the title) to the Arial font in dark blue (RGB 1F4E79).",
+ "input": "report",
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "heading_format",
+   "color": "1F4E79",
+   "font": "Arial"
+  },
+  {
+   "type": "text_present",
+   "text": "Teh quick brwon fox"
+  }
+ ]
+}

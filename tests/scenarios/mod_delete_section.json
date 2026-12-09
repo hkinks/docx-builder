@@ -1,0 +1,30 @@
+{
+ "id": "mod_delete_section",
+ "category": "modify",
+ "instruction": "Delete the 'Obsolete' section entirely (heading and its paragraph). Keep everything else.",
+ "input": "report",
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "text_absent",
+   "text": "Obsolete"
+  },
+  {
+   "type": "text_absent",
+   "text": "obsolete section"
+  },
+  {
+   "type": "heading",
+   "text": "Conclusion"
+  },
+  {
+   "type": "heading",
+   "text": "Section B"
+  }
+ ]
+}

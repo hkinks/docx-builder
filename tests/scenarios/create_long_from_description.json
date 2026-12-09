@@ -1,0 +1,23 @@
+{
+ "id": "create_long_from_description",
+ "category": "create",
+ "instruction": "Write a detailed onboarding guide for new software engineers (at least 1,000 words) with at least 6 headings covering accounts, laptop setup, code review, deployment, on-call, and who to ask for help.",
+ "input": null,
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "word_count",
+   "min": 1000
+  },
+  {
+   "type": "min_headings",
+   "n": 6,
+   "level": 1
+  }
+ ]
+}

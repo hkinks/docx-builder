@@ -1,0 +1,26 @@
+{
+ "id": "create_multilingual",
+ "category": "create",
+ "instruction": "Create a short document with three paragraphs: one in Estonian containing exactly the sentence 'Tõnu sõi õuna ja jõi jäätist.', one in German containing exactly 'Die Größe der Übung ist schön.', and one line containing exactly 'שלום עולם ✅ 🚀'.",
+ "input": null,
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "text_present",
+   "text": "Tõnu sõi õuna ja jõi jäätist."
+  },
+  {
+   "type": "text_present",
+   "text": "Die Größe der Übung ist schön."
+  },
+  {
+   "type": "text_present",
+   "text": "שלום עולם ✅ 🚀"
+  }
+ ]
+}

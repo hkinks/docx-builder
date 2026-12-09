@@ -1,0 +1,45 @@
+{
+ "id": "mod_table_column_sort",
+ "category": "modify",
+ "instruction": "In the Name/Role/Score table: delete the Role column, add a Rank column at the end, sort rows by Score descending and fill Rank 1..3.",
+ "input": "report",
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "table",
+   "cols": 3,
+   "header": [
+    "Name",
+    "Score",
+    "Rank"
+   ],
+   "rows_min": 4
+  },
+  {
+   "type": "table_cell",
+   "table": 0,
+   "row": 1,
+   "col": 0,
+   "text": "Jaan"
+  },
+  {
+   "type": "table_cell",
+   "table": 0,
+   "row": 1,
+   "col": 2,
+   "text": "1"
+  },
+  {
+   "type": "table_cell",
+   "table": 0,
+   "row": 3,
+   "col": 0,
+   "text": "Mari"
+  }
+ ]
+}

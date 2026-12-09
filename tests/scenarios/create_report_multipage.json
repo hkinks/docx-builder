@@ -1,0 +1,43 @@
+{
+ "id": "create_report_multipage",
+ "category": "create",
+ "instruction": "Create a report 'Cloud Migration Review' of at least three pages: a title, a table of contents, then three chapters (Background, Findings, Recommendations), each starting on a new page with two paragraphs. Put page numbers 'Page X of Y' in the footer.",
+ "input": null,
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "min_headings",
+   "n": 3,
+   "level": 1
+  },
+  {
+   "type": "field",
+   "instr": "TOC",
+   "where": "body"
+  },
+  {
+   "type": "field",
+   "instr": "PAGE",
+   "where": "footer"
+  },
+  {
+   "type": "field",
+   "instr": "NUMPAGES",
+   "where": "footer"
+  },
+  {
+   "type": "page_breaks",
+   "min": 3
+  },
+  {
+   "type": "heading",
+   "text": "Findings",
+   "level": 1
+  }
+ ]
+}

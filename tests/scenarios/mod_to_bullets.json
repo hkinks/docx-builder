@@ -1,0 +1,28 @@
+{
+ "id": "mod_to_bullets",
+ "category": "modify",
+ "instruction": "Convert the three paragraphs 'Item one', 'Item two', 'Item three' into a bulleted list. Change nothing else.",
+ "input": "report",
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "style_of",
+   "text": "Item one",
+   "style": "List Bullet"
+  },
+  {
+   "type": "style_of",
+   "text": "Item three",
+   "style": "List Bullet"
+  },
+  {
+   "type": "text_present",
+   "text": "Alpha content"
+  }
+ ]
+}

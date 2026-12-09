@@ -1,0 +1,43 @@
+{
+ "id": "create_memo",
+ "category": "create",
+ "instruction": "Write a one-page internal memo from the IT team to all staff announcing that the VPN will be down for maintenance on Saturday 12 December 2026 from 08:00 to 12:00. Use a 'Memo' title, To/From/Date/Subject lines, and two short body paragraphs.",
+ "input": null,
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "heading",
+   "text": "Memo"
+  },
+  {
+   "type": "text_present",
+   "text": "To:"
+  },
+  {
+   "type": "text_present",
+   "text": "From:"
+  },
+  {
+   "type": "text_present",
+   "text": "Subject:"
+  },
+  {
+   "type": "regex_present",
+   "pattern": "12 December 2026|2026-12-12"
+  },
+  {
+   "type": "paragraph_count",
+   "min": 4,
+   "max": 25
+  },
+  {
+   "type": "page_breaks",
+   "min": 0
+  }
+ ]
+}

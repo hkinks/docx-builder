@@ -1,0 +1,22 @@
+{
+ "id": "mod_margins_orientation",
+ "category": "modify",
+ "instruction": "Set all page margins to 2 cm and switch the whole document to landscape orientation.",
+ "input": "report",
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "margins",
+   "cm": 2.0
+  },
+  {
+   "type": "landscape",
+   "all_sections": true
+  }
+ ]
+}

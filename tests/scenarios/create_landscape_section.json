@@ -1,0 +1,26 @@
+{
+ "id": "create_landscape_section",
+ "category": "create",
+ "instruction": "Create a portrait document with an introduction paragraph, then a landscape section containing a wide 8-column table (header + 3 rows of sample quarterly data), then return to portrait for a closing paragraph.",
+ "input": null,
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "sections",
+   "min": 3
+  },
+  {
+   "type": "landscape"
+  },
+  {
+   "type": "table",
+   "cols": 8,
+   "rows_min": 4
+  }
+ ]
+}

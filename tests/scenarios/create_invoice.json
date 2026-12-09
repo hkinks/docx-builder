@@ -1,0 +1,34 @@
+{
+ "id": "create_invoice",
+ "category": "create",
+ "instruction": "Create an invoice-like document for 'Example Client Ltd' with a table of items: 3 x 'Consulting hour' at 12.50, 2 x 'License' at 99.00, 1 x 'Setup fee' at 250.00. Columns: Item, Qty, Unit price, Line total. Compute line totals and add a final 'Total' row with the sum (2 decimals).",
+ "input": null,
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "table",
+   "cols": 4,
+   "rows_min": 5
+  },
+  {
+   "type": "text_present",
+   "text": "485.50",
+   "where": "tables"
+  },
+  {
+   "type": "text_present",
+   "text": "198.00",
+   "where": "tables"
+  },
+  {
+   "type": "text_present",
+   "text": "Total",
+   "where": "tables"
+  }
+ ]
+}

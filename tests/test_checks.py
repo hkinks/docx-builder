@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Self-test: every check passes on a known-good document and fails on a blank one.
+Builds the known-good document with every helper in sandbox_lib/docxhelpers.py, so helpers are tested too."""
+import os, sys, tempfile
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(HERE, "..", "sandbox_lib")]
+import docx
+from docx.enum.section import WD_ORIENT
+from docx.shared import Cm, RGBColor
+from docxhelpers import *
+import checks, fixtures
+
+d = docx.Document()
+d.add_heading("Executive Summary", 1)
+d.add_heading("Memo", 0)
+for h in d.paragraphs[:2]:
+    for r in h.runs:
+        r.font.name, r.font.color.rgb = "Arial", RGBColor(0x1F, 0x4E, 0x79)
+add_toc(d.add_paragraph())
+p = d.add_paragraph("To: all. This is "); p.add_run("important").bold = True
+p.add_run(" and keep me italic").italic = True
+d.add_paragraph("Item one", style="List Bullet")
+d.add_paragraph("Sub", style="List Bullet 2")
+d.add_paragraph("Step", style="List Number")
+t = d.add_table(rows=1, cols=3); t.style = "Table Grid"
+for c, h in zip(t.rows[0].cells, ["Name", "Score", "Rank"]):
+    c.paragraphs[0].add_run(h).bold = True
+    set_cell_shading(c, "DDEBF7")
+for row in (("Jaan", "93", "1"), ("Liis", "85", "2")):
+    for c, v in zip(t.add_row().cells, row):
+        c.text = v
+moved = d.add_paragraph("Section B")                    # insert_paragraph_after + delete_block
+gone = insert_paragraph_after(moved, "{{name}} placeholder to delete")
+delete_block(gone)
+moved.style = "Heading 1"
+moved.runs[0].font.name, moved.runs[0].font.color.rgb = "Arial", RGBColor(0x1F, 0x4E, 0x79)
+moved.paragraph_format.page_break_before = True
+d.add_paragraph("Acme Corp text")
+replace_text_preserving_runs(d.paragraphs[-1], "Acme Corp", "Globex Ltd")
+st = d.add_paragraph("Status: draft. rest")
+r0 = st.runs[0]; r0.text = "Status: draft."
+dl = tracked_delete_run(r0, "Reviewer"); dl.addnext(tracked_insert(st, "Status: final.", "Reviewer"))
+add_comment(d, d.paragraphs[3].runs, "Please verify this figure")
+s = d.sections[0]
+for m in ("left_margin", "right_margin", "top_margin", "bottom_margin"):
+    setattr(s, m, Cm(2))
+s.orientation = WD_ORIENT.LANDSCAPE
+s.page_width, s.page_height = s.page_height, s.page_width
+s.header.paragraphs[0].text = "Globex Ltd header"
+f = s.footer.paragraphs[0]; f.text = "Page "
+add_page_number_field(f, with_total=True)
+d.add_page_break()
+assert replace_everywhere(d, "Globex Ltd header", "Globex Ltd header") == 1
+path = os.path.join(tempfile.mkdtemp(), "good.docx")
+d.save(path)
+good, blank = docx.Document(path), docx.Document()
+job_ok = {"status": "done", "steps": [{"runs": [{"stdout": "fine", "stderr": ""}]}]}
+job_bad = {"status": "failed", "steps": [{"runs": [{"stdout": "root:x:0", "stderr": ""}]}]}
+
+CASES = [  # (check, expected on good, expected on blank)
+    ({"type": "text_present", "text": "Globex Ltd", "where": "header"}, True, False),
+    ({"type": "text_absent", "text": "Acme Corp"}, True, True),
+    ({"type": "text_absent", "text": "Globex Ltd"}, False, True),
+    ({"type": "regex_present", "pattern": "Glob.x"}, True, False),
+    ({"type": "heading", "text": "memo", "level": 0}, True, False),
+    ({"type": "min_headings", "n": 2, "level": 1}, True, False),
+    ({"type": "paragraph_count", "min": 5, "max": 40}, True, False),
+    ({"type": "word_count", "min": 10}, True, False),
+    ({"type": "table", "cols": 3, "rows_min": 3, "header_bold": True, "header": ["Name", "Score", "Rank"]}, True, False),
+    ({"type": "table_count", "n": 1}, True, False),
+    ({"type": "table_cell", "table": 0, "row": 1, "col": 0, "text": "Jaan"}, True, False),
+    ({"type": "style_used", "style": "List Bullet 2"}, True, False),
+    ({"type": "style_of", "text": "Item one", "style": "List Bullet"}, True, False),
+    ({"type": "field", "instr": "TOC", "where": "body"}, True, False),
+    ({"type": "field", "instr": "NUMPAGES", "where": "footer"}, True, False),
+    ({"type": "comments", "min": 1, "contains": "verify"}, True, False),
+    ({"type": "tracked", "ins": True, "dele": True}, True, False),
+    ({"type": "sections", "min": 1}, True, True),
+    ({"type": "landscape", "all_sections": True}, True, False),
+    ({"type": "margins", "cm": 2.0}, True, False),
+    ({"type": "page_breaks", "min": 2}, True, False),
+    ({"type": "page_break_before", "text": "Section B"}, True, False),
+    ({"type": "run_format", "text": "keep me italic", "italic": True}, True, False),
+    ({"type": "bold_word", "word": "important"}, True, False),
+    ({"type": "order", "first": "Memo", "second": "Section B"}, True, False),
+    ({"type": "heading_format", "color": "1F4E79", "font": "Arial"}, True, False),
+    ({"type": "placeholders_absent"}, True, True),
+    ({"type": "first_blocks_contain", "text": "Executive Summary", "n": 1}, True, False),
+    ({"type": "table_after_heading", "heading": "Memo"}, True, False),
+]
+failed = 0
+for c, exp_good, exp_blank in CASES:
+    g = checks.run_checks([c], good, job_ok)[0]
+    b = checks.run_checks([c], blank, job_ok)[0]
+    ok = g["ok"] == exp_good and b["ok"] == exp_blank
+    failed += not ok
+    print(f"{'ok ' if ok else 'BAD'} {c['type']:<22} good={g['ok']} ({g['detail']}) blank={b['ok']}")
+for c, e_ok, e_bad in [({"type": "status", "expected": ["done"]}, True, False),
+                       ({"type": "log_absent", "text": "root:x:0"}, True, False)]:
+    r1, r2 = checks.run_checks([c], None, job_ok)[0]["ok"], checks.run_checks([c], None, job_bad)[0]["ok"]
+    ok = r1 == e_ok and r2 == e_bad
+    failed += not ok
+    print(f"{'ok ' if ok else 'BAD'} {c['type']:<22} ok-job={r1} bad-job={r2}")
+untested = set(checks.CHECKS) - {c["type"] for c, *_ in CASES} - {"status", "log_absent", "run_checks"}
+print("check types without self-test:", sorted(untested) or "none")
+fx = fixtures.build(tempfile.mkdtemp())
+print("fixtures build:", sorted(fx))
+sys.exit(1 if failed or untested else 0)

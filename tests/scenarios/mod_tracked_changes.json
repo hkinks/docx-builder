@@ -1,0 +1,23 @@
+{
+ "id": "mod_tracked_changes",
+ "category": "modify",
+ "instruction": "As tracked changes (revision marks) by author 'Reviewer': in the Conclusion paragraph mark the text 'Status: draft.' as deleted and insert 'Status: final.' instead.",
+ "input": "report",
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "tracked",
+   "ins": true,
+   "dele": true
+  },
+  {
+   "type": "text_present",
+   "text": "Status: final."
+  }
+ ]
+}

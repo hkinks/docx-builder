@@ -1,0 +1,42 @@
+{
+ "id": "mod_replace_everywhere",
+ "category": "modify",
+ "instruction": "Replace the company name 'Acme Corp' with 'Globex Ltd' everywhere: body, tables, header and footer. Keep formatting.",
+ "input": "report",
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "text_absent",
+   "text": "Acme Corp"
+  },
+  {
+   "type": "text_present",
+   "text": "Globex Ltd",
+   "where": "header"
+  },
+  {
+   "type": "text_present",
+   "text": "Globex Ltd",
+   "where": "footer"
+  },
+  {
+   "type": "text_present",
+   "text": "Globex Ltd lead",
+   "where": "tables"
+  },
+  {
+   "type": "text_present",
+   "text": "written for Globex Ltd"
+  },
+  {
+   "type": "run_format",
+   "text": "keep me italic",
+   "italic": true
+  }
+ ]
+}

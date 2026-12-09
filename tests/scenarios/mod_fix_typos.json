@@ -1,0 +1,36 @@
+{
+ "id": "mod_fix_typos",
+ "category": "modify",
+ "instruction": "Fix all spelling mistakes in the document. Do not change anything else; keep all formatting.",
+ "input": "report",
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "text_absent",
+   "text": "Teh "
+  },
+  {
+   "type": "text_absent",
+   "text": "brwon"
+  },
+  {
+   "type": "text_present",
+   "text": "The quick brown fox"
+  },
+  {
+   "type": "run_format",
+   "text": "keep me italic",
+   "italic": true
+  },
+  {
+   "type": "text_present",
+   "text": "Acme Corp confidential",
+   "where": "header"
+  }
+ ]
+}

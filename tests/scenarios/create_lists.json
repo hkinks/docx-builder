@@ -1,0 +1,29 @@
+{
+ "id": "create_lists",
+ "category": "create",
+ "instruction": "Create a checklist document 'Server setup' with a bulleted list of 4 prerequisites where the second item has two nested sub-bullets, followed by a numbered list of 5 installation steps.",
+ "input": null,
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "style_used",
+   "style": "List Bullet",
+   "min": 4
+  },
+  {
+   "type": "style_used",
+   "style": "List Bullet 2",
+   "min": 2
+  },
+  {
+   "type": "style_used",
+   "style": "List Number",
+   "min": 5
+  }
+ ]
+}

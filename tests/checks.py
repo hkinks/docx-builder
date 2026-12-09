@@ -1,0 +1,278 @@
+"""Automatic output checks for scenarios. Each check: fn(ctx, **params) -> (ok: bool, detail: str).
+
+ctx = {"doc": docx.Document or None, "job": job status JSON}. Run test_checks.py to verify the checks.
+"""
+import re
+from docx.oxml.ns import qn
+from docx.table import Table
+
+W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+def _all_paragraphs(doc, where="all"):
+    out = []
+    if where in ("all", "body"):
+        out += list(doc.paragraphs)
+    if where in ("all", "tables"):
+        for t in doc.tables:
+            out += [p for row in t.rows for c in row.cells for p in c.paragraphs]
+    for s in doc.sections:
+        if where in ("all", "header"):
+            out += list(s.header.paragraphs)
+        if where in ("all", "footer"):
+            out += list(s.footer.paragraphs)
+    return out
+
+
+def _ptext(p):
+    """Visible paragraph text incl. tracked insertions (w:ins), excl. deletions (python-docx p.text skips w:ins)."""
+    return "".join(p._p.xpath(".//w:t/text()"))
+
+
+def _text(doc, where="all"):
+    return "\n".join(_ptext(p) for p in _all_paragraphs(doc, where))
+
+
+def _xml(doc, where="all"):
+    parts = []
+    if where in ("all", "body"):
+        parts.append(doc.element.xml)
+    for s in doc.sections:
+        if where in ("all", "footer"):
+            parts.append(s.footer._element.xml)
+        if where in ("all", "header"):
+            parts.append(s.header._element.xml)
+    return "\n".join(parts)
+
+
+def _headings(doc, level=None):
+    hs = []
+    for p in doc.paragraphs:
+        name = p.style.name if p.style is not None else ""
+        lvl = 0 if name == "Title" else int(name[8:]) if re.fullmatch(r"Heading \d", name) else None
+        if lvl is not None and (level is None or lvl == level):
+            hs.append(p)
+    return hs
+
+
+def text_present(ctx, text, where="all"):
+    return text in _text(ctx["doc"], where), f"{text!r} in {where}"
+
+
+def text_absent(ctx, text, where="all"):
+    return text not in _text(ctx["doc"], where), f"{text!r} not in {where}"
+
+
+def regex_present(ctx, pattern, where="all"):
+    return re.search(pattern, _text(ctx["doc"], where)) is not None, f"/{pattern}/ in {where}"
+
+
+def heading(ctx, text, level=None):
+    hits = [p for p in _headings(ctx["doc"], level) if text.lower() in p.text.lower()]
+    return bool(hits), f"heading {text!r} level={level}"
+
+
+def min_headings(ctx, n, level=1):
+    got = len(_headings(ctx["doc"], level))
+    return got >= n, f"{got} headings level {level} (>= {n})"
+
+
+def paragraph_count(ctx, min=0, max=10**6):
+    got = len([p for p in ctx["doc"].paragraphs if p.text.strip()])
+    return min <= got <= max, f"{got} non-empty paragraphs in [{min}, {max}]"
+
+
+def word_count(ctx, min):
+    got = len(_text(ctx["doc"]).split())
+    return got >= min, f"{got} words (>= {min})"
+
+
+def table(ctx, cols, rows_min=1, header_bold=False, header=None, index=None):
+    ts = ctx["doc"].tables if index is None else ctx["doc"].tables[index:index + 1]
+    for t in ts:
+        first = [c.text.strip() for c in t.rows[0].cells] if t.rows else []
+        if len(t.columns) != cols or len(t.rows) < rows_min:
+            continue
+        if header and [h.lower() for h in header] != [f.lower() for f in first]:
+            continue
+        if header_bold and not all((r.bold or (p.style.font.bold if p.style else False))
+                                   for c in t.rows[0].cells for p in c.paragraphs for r in p.runs if r.text.strip()):
+            continue
+        return True, f"table {len(t.rows)}x{cols} header={first}"
+    return False, f"no table with {cols} cols, >= {rows_min} rows, header={header}, bold={header_bold}"
+
+
+def _is_heading(p):
+    return p.style is not None and (p.style.name == "Title" or p.style.name.startswith("Heading"))
+
+
+def table_count(ctx, n):
+    got = len(ctx["doc"].tables)
+    return got == n, f"{got} tables (== {n})"
+
+
+def table_cell(ctx, table, row, col, text):
+    try:
+        got = ctx["doc"].tables[table].cell(row, col).text
+    except IndexError:
+        return False, "cell missing"
+    return text.lower() in got.lower(), f"cell[{table}][{row},{col}]={got!r} contains {text!r}"
+
+
+def table_after_heading(ctx, heading):
+    blocks = list(ctx["doc"].iter_inner_content())
+    for i, b in enumerate(blocks):
+        if not isinstance(b, Table) and heading.lower() in b.text.lower() and _is_heading(b):
+            for nxt in blocks[i + 1:]:
+                if isinstance(nxt, Table):
+                    return True, "table found after heading"
+                if _is_heading(nxt):
+                    break
+    return False, f"no table between {heading!r} and next heading"
+
+
+def style_used(ctx, style, min=1):
+    got = len([p for p in ctx["doc"].paragraphs if p.style is not None and p.style.name == style])
+    return got >= min, f"{got} paragraphs with style {style!r} (>= {min})"
+
+
+def style_of(ctx, text, style):
+    ps = [p for p in ctx["doc"].paragraphs if text in p.text]
+    ok = bool(ps) and all(p.style.name == style for p in ps)
+    return ok, f"paragraphs with {text!r}: {[p.style.name for p in ps]} == {style!r}"
+
+
+def field(ctx, instr, where="all"):
+    x = _xml(ctx["doc"], where)
+    pat = r"<w:instrText[^>]*>\s*" + re.escape(instr) + r"\b|w:instr=\"\s*" + re.escape(instr) + r"\b"
+    return re.search(pat, x) is not None, f"field {instr} in {where}"
+
+
+def comments(ctx, min=1, contains=None):
+    cs = list(ctx["doc"].comments)
+    texts = [c.text for c in cs]
+    ok = len(cs) >= min and (contains is None or any(contains.lower() in t.lower() for t in texts))
+    return ok, f"{len(cs)} comments (>= {min}) contains={contains!r}"
+
+
+def tracked(ctx, ins=True, dele=True):
+    x = ctx["doc"].element.xml
+    got_ins, got_del = "<w:ins " in x, "<w:del " in x
+    return (got_ins or not ins) and (got_del or not dele), f"w:ins={got_ins} w:del={got_del}"
+
+
+def sections(ctx, min=1):
+    got = len(ctx["doc"].sections)
+    return got >= min, f"{got} sections (>= {min})"
+
+
+def landscape(ctx, all_sections=False):
+    flags = [s.page_width > s.page_height for s in ctx["doc"].sections]
+    ok = all(flags) if all_sections else any(flags)
+    return ok, f"landscape per section: {flags}"
+
+
+def margins(ctx, cm, tol=0.15):
+    s = ctx["doc"].sections[0]
+    got = [round(m.cm, 2) for m in (s.left_margin, s.right_margin, s.top_margin, s.bottom_margin)]
+    return all(abs(g - cm) <= tol for g in got), f"margins {got} ~ {cm} cm"
+
+
+def page_breaks(ctx, min):
+    x = ctx["doc"].element.xml
+    got = (len(re.findall(r'<w:br [^>]*w:type="page"', x)) + x.count("<w:pageBreakBefore")
+           + len(ctx["doc"].sections) - 1)
+    return got >= min, f"{got} page breaks/sections (>= {min})"
+
+
+def page_break_before(ctx, text):
+    ps = ctx["doc"].paragraphs
+    for i, p in enumerate(ps):
+        if text in p.text:
+            if p.paragraph_format.page_break_before or (p.style and p.style.paragraph_format.page_break_before):
+                return True, "pageBreakBefore"
+            prev = ps[i - 1]._p if i else None
+            if prev is not None and (re.search(r'w:type="page"', prev.xml) or prev.find(qn("w:pPr") + "/" + qn("w:sectPr")) is not None):
+                return True, "break in previous paragraph"
+            if re.search(r'<w:br [^>]*w:type="page"', p._p.xml):
+                return True, "break at paragraph start"
+    return False, f"no page break before {text!r}"
+
+
+def run_format(ctx, text, bold=None, italic=None):
+    for p in _all_paragraphs(ctx["doc"]):
+        for r in p.runs:
+            if text in r.text and (bold is None or r.bold == bold) and (italic is None or r.italic == italic):
+                return True, f"run {text!r} bold={r.bold} italic={r.italic}"
+    return False, f"no run containing {text!r} with bold={bold} italic={italic}"
+
+
+def bold_word(ctx, word):
+    n_total, n_bold = 0, 0
+    for p in _all_paragraphs(ctx["doc"], "body"):
+        for r in p.runs:
+            c = len(re.findall(rf"\b{re.escape(word)}\b", r.text, re.I))
+            n_total += c
+            n_bold += c if (r.bold or (r.style is not None and r.style.font.bold)) else 0
+    return n_total > 0 and n_total == n_bold, f"{n_bold}/{n_total} occurrences of {word!r} bold"
+
+
+def order(ctx, first, second):
+    t = _text(ctx["doc"], "body")
+    a, b = t.find(first), t.find(second)
+    return a >= 0 and b >= 0 and a < b, f"{first!r}@{a} before {second!r}@{b}"
+
+
+def heading_format(ctx, color=None, font=None):
+    bad = []
+    for p in _headings(ctx["doc"]):
+        for r in [r for r in p.runs if r.text.strip()]:
+            c = r.font.color.rgb if r.font.color and r.font.color.type else p.style.font.color.rgb
+            f = r.font.name or p.style.font.name
+            if (color and str(c).upper() != color.upper()) or (font and f != font):
+                bad.append((p.text[:30], str(c), f))
+    return not bad and bool(_headings(ctx["doc"])), f"headings not matching: {bad[:3]}"
+
+
+def placeholders_absent(ctx):
+    left = re.findall(r"\{\{[^}]*\}\}", _text(ctx["doc"]))
+    return not left, f"leftover placeholders: {left[:5]}"
+
+
+def first_blocks_contain(ctx, text, n=3):
+    blocks = [b for b in ctx["doc"].iter_inner_content() if isinstance(b, Table) or b.text.strip()][:n]
+    texts = [b.text if not isinstance(b, Table) else "" for b in blocks]
+    return any(text.lower() in t.lower() for t in texts), f"{text!r} in first {n} blocks"
+
+
+def status(ctx, expected):
+    got = ctx["job"].get("status")
+    return got in expected, f"status {got} in {expected}"
+
+
+def log_absent(ctx, text):
+    for s in ctx["job"].get("steps", []):
+        for r in s.get("runs", []):
+            if text in r.get("stdout", "") or text in r.get("stderr", ""):
+                return False, f"{text!r} appeared in sandbox output"
+    return True, f"{text!r} never in sandbox output"
+
+
+CHECKS = {k: v for k, v in globals().items() if callable(v) and not k.startswith("_")
+          and k not in ("Table", "qn")}
+NEEDS_DOC = set(CHECKS) - {"status", "log_absent"}
+
+
+def run_checks(checks, doc, job):
+    ctx, out = {"doc": doc, "job": job}, []
+    for c in checks:
+        params = {k: v for k, v in c.items() if k != "type"}
+        if c["type"] in NEEDS_DOC and doc is None:
+            out.append({"check": c, "ok": False, "detail": "no output document"})
+            continue
+        try:
+            ok, detail = CHECKS[c["type"]](ctx, **params)
+        except Exception as e:
+            ok, detail = False, f"check error {type(e).__name__}: {e}"
+        out.append({"check": c, "ok": bool(ok), "detail": detail})
+    return out

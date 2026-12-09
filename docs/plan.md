@@ -1,0 +1,45 @@
+# Plan: sandboxed docx agent
+
+Background research: wiki page `~/workspace/wiki/Information Technology/LLM/2026-12-09 Sandboxing Agent Python Code.md`
+(section "In-container process sandbox (no VM)"). Requirements with IDs: [spec.md](spec.md).
+
+## Goal
+
+Let an LLM create or modify Word documents by writing python-docx code, controlled over a REST API, with
+the generated code confined so that a fully hostile model (or a prompt-injected document) cannot reach the
+network, secrets or files beyond the job's input and output.
+
+## Scope
+
+- Self-hosted, minimal dependencies (stdlib + ctypes; python-docx/lxml only for the document code).
+- Runs inside an ordinary unprivileged container (Docker or Kubernetes, default seccomp, non-root).
+- Process-level isolation only: Landlock, seccomp-bpf, rlimits, clean env, timeout (R1 to R8).
+- REST job API, pluggable LLM providers, system prompt + helper module, scenario test set.
+
+## Non-goals
+
+- VM-level isolation (gVisor, Kata, Firecracker, microVMs).
+- Multi-tenant hostile workloads on shared nodes (see risks in spec.md section 5).
+- Formats other than .docx (xlsx/pptx would reuse the same sandbox later).
+- UI, user accounts, persistence beyond the job TTL.
+
+## Phases
+
+| Phase | Content | Status |
+|---|---|---|
+| 1 | `sandbox_run.py` + `test_sandbox.py`, tested in default Docker, restricted flags and as root | done (12/12, `docs/test-results.txt`) |
+| 2 | `agent_server.py` REST + loop, Anthropic / OpenAI-compatible / mock providers, env file | done (offline: mock + fake API) |
+| 3 | `prompts/system.md`, `sandbox_lib/docxhelpers.py` | done (helpers verified by `tests/test_checks.py`) |
+| 4 | 33 scenarios, checks, fixtures, runner with model escalation | done (mock: 16 pass, 17 need a real model) |
+| 5 | Run full scenario set with Haiku 5.5, escalate failures to Sonnet 5.5; tune prompt/helpers by failure type | next (needs `ANTHROPIC_API_KEY` in `~/.config/sandbox-run/env`) |
+| 6 | Run with a small local model via llama.cpp (OpenAI-compatible) | next |
+| 7 | Deployment: separate executor pod with `NetworkPolicy` deny-all if the agent pod must stay the only networked part; cgroup limits per job | later |
+| 8 | Optional: persistent job store, metrics, xlsx/pptx | later |
+
+## Open questions
+
+1. Is the agent container shared with other workloads? If yes, run the sandbox in a separate executor pod (no network, own cgroup limits) instead of a child process.
+2. Kernel on the target nodes: Landlock ABI >= 4 (6.7) and >= 6 (6.12) add TCP and signal/abstract socket scoping. Older kernels still get filesystem rules (5.13+) and the seccomp socket ban.
+3. Should uploaded documents be scanned (macros, external relationships) before they reach the model? Currently only zip structure and `vbaProject.bin` are checked.
+4. Measuring steps per job before/after the prompt + helpers needs a real model run (phase 5).
+5. Retention of job logs: step logs contain model code and document excerpts; TTL 1 h by default.

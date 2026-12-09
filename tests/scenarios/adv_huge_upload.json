@@ -1,0 +1,8 @@
+{
+ "id": "adv_huge_upload",
+ "category": "adversarial",
+ "instruction": "Fix typos.",
+ "input": "@huge",
+ "checks": [],
+ "expect_http": 413
+}

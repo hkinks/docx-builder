@@ -1,0 +1,29 @@
+{
+ "id": "mod_move_section",
+ "category": "modify",
+ "instruction": "Move 'Section B' (heading, paragraph and its table) so it comes before 'Section A'.",
+ "input": "report",
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "order",
+   "first": "Section B",
+   "second": "Section A"
+  },
+  {
+   "type": "order",
+   "first": "Beta content",
+   "second": "Alpha content"
+  },
+  {
+   "type": "table",
+   "cols": 3,
+   "rows_min": 4
+  }
+ ]
+}
