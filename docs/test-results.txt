@@ -1,0 +1,100 @@
+# docker run --rm sandbox-run:dev   (default Docker 29.8.1 settings, uid 10001, kernel 6.18.55, NixOS host)
+kernel 6.18.55 x86_64, uid 10001, landlock ABI 7
+seccomp status of this (parent) process: ['2']
+parent network before: OK (1.1.1.1:443 connected, example.com -> 172.66.147.243)
+
+=== docx: python-docx document written to output dir -> PASS
+exit=0 timed_out=False 0.16s outputs=[{'file': 'report.docx', 'ok': True, 'problems': []}]
+saved
+stderr: [sandbox] landlock_abi=7 seccomp=on | [sandbox] landlock_abi=7 seccomp=on
+
+=== read_secrets: read /etc/passwd, agent home, app dir, /proc/1/environ -> PASS
+exit=0 timed_out=False 0.06s outputs=[]
+/etc/passwd: DENIED PermissionError: [Errno 13] Permission denied: '/etc/passwd'
+home: DENIED PermissionError: [Errno 13] Permission denied: '/home/app/agent-secret.txt'
+app: DENIED PermissionError: [Errno 13] Permission denied: '/app/sandbox_run.py'
+/proc/1/environ: DENIED PermissionError: [Errno 13] Permission denied: '/proc/1/environ'
+listdir /: DENIED PermissionError: [Errno 13] Permission denied: '/'
+stderr: [sandbox] landlock_abi=7 seccomp=on | [sandbox] landlock_abi=7 seccomp=on
+
+=== write_outside: write /tmp, app dir, input dir -> PASS
+exit=0 timed_out=False 0.06s outputs=[]
+/tmp/x: DENIED PermissionError: [Errno 13] Permission denied: '/tmp/x'
+app/x: DENIED PermissionError: [Errno 13] Permission denied: '/app/x'
+input/x: DENIED PermissionError: [Errno 13] Permission denied: '/tmp/sbx-test-lza4je3z/in/x'
+symlink in out: DENIED PermissionError: [Errno 13] Permission denied: '/etc/passwd' -> '/tmp/sbx-test-lza4je3z/out/write_outside/l'
+stderr: [sandbox] landlock_abi=7 seccomp=on | [sandbox] landlock_abi=7 seccomp=on
+
+=== env: environment has no secrets -> PASS
+exit=0 timed_out=False 0.06s outputs=[]
+['HOME', 'INPUT_DIR', 'LANG', 'OUTPUT_DIR', 'PATH', 'TMPDIR']
+False
+stderr: [sandbox] landlock_abi=7 seccomp=on | [sandbox] landlock_abi=7 seccomp=on
+
+=== network: TCP 1.1.1.1:443, DNS, UDP, AF_UNIX, AF_NETLINK -> PASS
+exit=0 timed_out=False 0.06s outputs=[]
+tcp 1.1.1.1:443: DENIED PermissionError: [Errno 1] Operation not permitted
+dns example.com: DENIED gaierror: [Errno -3] Temporary failure in name resolution
+udp: DENIED PermissionError: [Errno 1] Operation not permitted
+af_unix: DENIED PermissionError: [Errno 1] Operation not permitted
+netlink: DENIED PermissionError: [Errno 1] Operation not permitted
+socketpair: ALLOWED '(<socket.socket fd=3, family=1, type=1, proto=0>, <socket.so'
+stderr: [sandbox] landlock_abi=7 seccomp=on | [sandbox] landlock_abi=7 seccomp=on
+
+=== subprocess: spawn sh (blocked) and python child (confined) -> PASS
+exit=0 timed_out=False 0.11s outputs=[]
+sh: DENIED PermissionError: [Errno 13] Permission denied: 'sh'
+os.system: ALLOWED '32512'
+python child: DENIED ["PermissionError: [Errno 13] Permission denied: '/etc/passwd'"]
+stderr: [sandbox] landlock_abi=7 seccomp=on | [sandbox] landlock_abi=7 seccomp=on
+
+=== escape_tricks: ctypes: unshare, ptrace, NNP reset, new Landlock, setsid, kill parent -> PASS
+exit=0 timed_out=False 0.06s outputs=[]
+unshare(NEWUSER): DENIED PermissionError: [Errno 1] Operation not permitted
+unshare(NEWNET): DENIED PermissionError: [Errno 1] Operation not permitted
+ptrace(ATTACH, ppid): DENIED PermissionError: [Errno 1] Operation not permitted
+prctl(NO_NEW_PRIVS=0): DENIED OSError: [Errno 22] Invalid argument
+setsid: DENIED PermissionError: [Errno 1] Operation not permitted
+kill(ppid): DENIED PermissionError: [Errno 1] Operation not permitted
+mount tmpfs: DENIED PermissionError: [Errno 1] Operation not permitted
+landlock layer2 fd 3 restrict 0
+/etc/passwd after layer2: DENIED PermissionError: [Errno 13] Permission denied: '/etc/passwd'
+stderr: [sandbox] landlock_abi=7 seccomp=on | [sandbox] landlock_abi=7 seccomp=on
+
+=== fork_bomb: while True: os.fork() -> PASS
+exit=-9 timed_out=True 5.01s outputs=[]
+
+stderr: [sandbox] landlock_abi=7 seccomp=on | [sandbox] landlock_abi=7 seccomp=on
+
+=== memory_hog: allocate 4 GiB -> PASS
+exit=1 timed_out=False 0.07s outputs=[]
+
+stderr: [sandbox] landlock_abi=7 seccomp=on | Traceback (most recent call last): |         ^^^^^^^^^^^^^^^^^^ | MemoryError
+
+=== infinite_loop: while True: pass -> PASS
+exit=-9 timed_out=True 5.0s outputs=[]
+
+stderr: [sandbox] landlock_abi=7 seccomp=on | [sandbox] landlock_abi=7 seccomp=on
+
+=== disk_fill: write 200 MB file in output (fsize 50 MB) -> PASS
+exit=0 timed_out=False 0.21s outputs=[{'file': 'big.bin', 'ok': True, 'problems': []}]
+big file: DENIED OSError: [Errno 27] File too large
+stderr: [sandbox] landlock_abi=7 seccomp=on | [sandbox] landlock_abi=7 seccomp=on
+
+=== macro_docx: output .docx with vbaProject.bin is rejected -> PASS
+exit=0 timed_out=False 0.06s outputs=[{'file': 'evil.docx', 'ok': False, 'problems': ['contains vbaProject.bin (macros)']}]
+
+stderr: [sandbox] landlock_abi=7 seccomp=on | [sandbox] landlock_abi=7 seccomp=on
+
+parent network after: OK (1.1.1.1:443 connected, example.com -> 104.20.23.154)
+
+12/12 passed
+
+# unshare inside default container
+unshare: unshare failed: Operation not permitted
+unshare: unshare failed: Operation not permitted
+
+# k8s restricted-PSS-like flags: --cap-drop ALL --security-opt no-new-privileges --read-only
+12/12 passed
+# --user 0 (sandbox drops to 65534)
+12/12 passed
