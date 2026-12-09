@@ -8,15 +8,48 @@ Create or edit Word documents (`.docx`) using natural-language instructions. An 
 
 ---
 
-## How It Works
+## Architecture
 
 ![docx-builder architecture](docs/architecture.png)
 
-1. You submit a prompt (and optionally upload an existing `.docx`) via the **Web UI** (`http://localhost:8000/`) or **REST API** (`POST /jobs`).
-2. The server validates the uploaded zip structure (rejecting macros and zip bombs) and extracts a JSON-escaped document outline *inside the sandbox*—the server never parses untrusted XML itself.
-3. The LLM receives the outline inside `<document>` data tags plus [prompts/system.md](prompts/system.md) and writes a Python script using `python-docx`, `lxml`, and preloaded helpers ([sandbox_lib/docxhelpers.py](sandbox_lib/docxhelpers.py)).
-4. Each script runs in a fresh confined child process via [sandbox_run.py](sandbox_run.py) (Landlock + seccomp-bpf + rlimits + clean env + wall-clock timeout). Only the parent server keeps outbound network access to call the LLM API; the child is completely cut off.
-5. Once the generated `output.docx` passes post-run validation, you download the finished document.
+`docx-builder` splits responsibilities across two processes inside a single unprivileged container (or host):
+
+1. **Parent process (`agent_server.py`)** — stdlib-only HTTP server and job orchestrator. It handles Bearer auth, validates uploaded zip files, manages job state/TTL cleanup, serves the test Web UI (`ui/index.html`), and retains outbound network access to talk to the configured LLM backend (`anthropic`, `openai`, `agy-cli`, `claude-cli`, or `mock`).
+2. **Confined child process (`sandbox_run.py`)** — spawned fresh for every `run_python(code)` call. Before executing a single line of model-generated code, it irreversibly locks itself down with a clean environment, `rlimits`, **Landlock LSM** (filesystem allow-list + TCP/signal scoping), and a hand-built **seccomp-bpf** filter (blocking all sockets including `AF_UNIX`, `io_uring`, namespaces, `ptrace`, and `mount`).
+
+### Trust Boundaries
+
+- **Client → Server:** Authenticated via `API_TOKEN` (constant-time HMAC comparison); request and upload sizes are bounded.
+- **Uploaded document & LLM → Sandbox:** Uploaded document text is treated strictly as untrusted data (extracted inside the sandbox and JSON-escaped inside `<document>` tags). Model-generated code never runs in the parent process.
+- **Sandbox → Container/Host:** Enforced by the Linux kernel (Landlock + seccomp-bpf + rlimits + process-group `SIGKILL`). Even if a prompt-injected document hijacks the model, the script has no network, no secrets, and cannot read `/app`, `/etc`, `/proc`, or `$HOME`.
+
+---
+
+## How `.docx` Files Are Created and Edited
+
+A `.docx` file is a **ZIP archive** (Open Packaging Conventions) containing XML documents—chiefly `[Content_Types].xml`, `word/document.xml` (body paragraphs and tables), styles, numbering definitions, headers/footers, comments, and relationships. Instead of asking an LLM to emit raw XML or fragile Markdown conversions, `docx-builder` has the model write real Python scripts using **`python-docx` 1.2.0**, **`lxml`**, and preloaded helpers in [sandbox_lib/docxhelpers.py](sandbox_lib/docxhelpers.py).
+
+### End-to-End Lifecycle of a Document Job
+
+1. **Upload & Pre-Check (if editing an existing file):**
+   - `POST /jobs` saves the uploaded file to `<job>/in/input.docx` and runs `sandbox_run.validate_docx()` before queueing—rejecting invalid zips, missing `[Content_Types].xml`, path traversal entries, macro files (`vbaProject.bin`, `macroEnabled`), and zip bombs (streaming uncompressed size cap).
+2. **Safe Outline Extraction:**
+   - The server spawns a short sandbox run calling `docxhelpers.outline(INPUT_DOCX)` so the parent server **never parses untrusted XML**.
+   - The outline returns compact JSON listing every body block (index `i`, style name, truncated text, table dimensions/first row), sections, page orientation/width, headers/footers, comment count, and styles used.
+3. **LLM Script Generation:**
+   - The model receives [prompts/system.md](prompts/system.md) (environment limits, `python-docx` 1.2.0 cheat sheet, helper reference, and a one-script workflow) plus the user instruction and the JSON-escaped `<document>` outline.
+   - **Creating from scratch:** The script calls `docx.Document()`, structures content with built-in Word styles (`Title`, `Heading 1..9`, `List Bullet`, `List Number`, `Table Grid`), configures margins/landscape sections/headers/footers, and calls `doc.save(OUTPUT_DOCX)`.
+   - **Editing an existing document:** The script opens `docx.Document(INPUT_DOCX)` and applies surgical changes using [sandbox_lib/docxhelpers.py](sandbox_lib/docxhelpers.py):
+     - `replace_text_preserving_runs()` / `replace_everywhere()` — replaces text across split XML runs (`<w:r>`) in body, tables (including merged & nested cells), headers, and footers without wiping bold/italic/font formatting.
+     - `insert_paragraph_after()`, `delete_block()`, `find_paragraphs()`, `iter_blocks()` — structural edits in document order.
+     - `set_cell_shading()`, `set_table_borders()` — cell background fills and borderless layout tables (e.g. two-column CVs).
+     - `add_page_number_field()`, `add_toc()` — native Word `PAGE`/`NUMPAGES` and `TOC` fields.
+     - `add_comment()`, `tracked_insert()`, `tracked_delete_run()` — native Word comments and revision marks (`w:ins` / `w:del`).
+4. **Sandboxed Execution & Self-Correction:**
+   - Each script runs inside `sandbox_run.py` with preset variables `INPUT_DOCX`, `OUTPUT_DOCX`, and `INPUT_DIR`.
+   - Capped `stdout`, `stderr`, exit code, and output validation results are fed back to the LLM. If a script raises an error or fails validation, the model fixes the failing step and retries (up to `MAX_STEPS`).
+5. **Post-Run Validation & Download:**
+   - When the model finishes, `agent_server.py` verifies `output.docx` exists, is a regular file, and passes `validate_docx()`. The job moves to `done`, and the client downloads the verified `.docx` from `GET /jobs/{id}/result`.
 
 ---
 
@@ -130,7 +163,7 @@ You can also upload documents via JSON using `{"instruction": "...", "docx_base6
 
 ## Configuration
 
-Settings can be passed as environment variables or as `KEY=VALUE` lines in `$ENV_FILE` (defaults to `~/.config/sandbox-run/env`).
+Settings can be passed as environment variables or as `KEY=VALUE` lines in `$ENV_FILE`, `./.env`, or `~/.config/sandbox-run/env`.
 
 ### Core & Server
 
@@ -148,12 +181,13 @@ Settings can be passed as environment variables or as `KEY=VALUE` lines in `$ENV
 
 | Variable | Default | Description |
 |---|---|---|
-| `LLM_PROVIDER` | `anthropic` if `ANTHROPIC_API_KEY` set, else `openai` | `anthropic`, `openai` (any OpenAI-compatible API), `claude-cli`, or `mock` |
-| `LLM_MODEL` | `claude-sonnet-5-5` / `local` | Default model; can be overridden per job (`haiku`, `sonnet`, `opus` aliases supported for Anthropic) |
+| `LLM_PROVIDER` | `anthropic` if `ANTHROPIC_API_KEY` set, else `openai` | `anthropic`, `openai` (any OpenAI-compatible API), `agy-cli` (local Antigravity CLI subscription), `claude-cli` (local Claude Code CLI), or `mock` |
+| `LLM_MODEL` | `claude-sonnet-5-5` / `gemini-4-hydrogen-low` / `local` | Default model; can be overridden per job (`haiku`, `sonnet`, `opus`, `hydrogen`, `carbon`, `neon` aliases) |
 | `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Anthropic Messages API credentials and endpoint |
 | `LLM_EFFORT` | `medium` | Reasoning effort for Anthropic (`output_config.effort`) and `claude-cli` |
 | `ANTHROPIC_FALLBACKS` | `1` | Enable Anthropic refusal fallback beta for supported models |
 | `LLM_BASE_URL`, `LLM_API_KEY` | `http://127.0.0.1:8080/v1` | OpenAI-compatible endpoint and optional Bearer key (OpenAI, Gemini, llama.cpp, vLLM, Ollama) |
+| `AGY_BIN`, `AGY_CLI_TIMEOUT` | `agy`, `600` | Binary path and timeout (seconds) for the local `agy-cli` provider |
 | `CLAUDE_BIN`, `CLAUDE_CLI_TIMEOUT` | `claude`, `600` | Binary path and timeout (seconds) for the local `claude-cli` provider |
 
 ### Sandbox

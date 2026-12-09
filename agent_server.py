@@ -14,9 +14,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def load_env_file():
-    """KEY=VALUE lines from ENV_FILE or ~/.config/sandbox-run/env (values are never printed)."""
-    path = os.environ.get("ENV_FILE") or os.path.expanduser("~/.config/sandbox-run/env")
-    if not os.path.isfile(path):
+    """KEY=VALUE lines from ENV_FILE, ./.env, or ~/.config/sandbox-run/env (values are never printed)."""
+    candidates = ([os.environ["ENV_FILE"]] if os.environ.get("ENV_FILE")
+                  else [os.path.join(HERE, ".env"), os.path.expanduser("~/.config/sandbox-run/env")])
+    path = next((p for p in candidates if os.path.isfile(p)), None)
+    if not path:
         return
     if os.stat(path).st_mode & 0o077:
         print(f"warning: {path} is readable by group/others, chmod 600 it", file=sys.stderr)
@@ -197,16 +199,75 @@ class ClaudeCLI:
         self.close()
 
 
-MODEL_ALIASES = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}
+class AgyCLI:
+    """Antigravity CLI in headless print mode (`agy -p`), using the local agy subscription login.
+
+    Text protocol (one ```python block = run it in the sandbox, DONE = finished). Runs in an empty
+    temp cwd with slash commands disabled; resumes the same agy conversation across turns.
+    """
+    PROTOCOL = ("\n\n## Tool protocol for this session\nDo NOT invoke any CLI tools (no run_command, "
+                "write_file, edit_file, read_file, etc.). To execute Python in the locked sandbox, reply "
+                "with exactly one fenced ```python block containing the complete script (the run_python tool); "
+                "text outside the block is ignored. You will receive the sandbox result in the next message. "
+                "When the last run succeeded and validation shows no problems, reply with DONE and a "
+                "one-sentence summary, without any code block.")
+
+    def __init__(self, system, user, model=None):
+        self.model = model or os.environ.get("LLM_MODEL", "gemini-4-hydrogen-low")
+        self.usage = {"input_tokens": 0, "output_tokens": 0}
+        self.cwd = tempfile.mkdtemp(prefix="agy-cli-")
+        self.conv_id = None
+        self.next_prompt = f"<system_instructions>\n{system}{self.PROTOCOL}\n</system_instructions>\n\n{user}"
+
+    def next(self):
+        import subprocess
+        cmd = [os.environ.get("AGY_BIN", "agy"), "--model", self.model, "--output-format", "json",
+               "--disable-slash-commands"]
+        if self.conv_id:
+            cmd += ["--conversation", self.conv_id]
+        cmd.append(f"-p={self.next_prompt}")
+        r = subprocess.run(cmd, capture_output=True, text=True, cwd=self.cwd,
+                           timeout=int(os.environ.get("AGY_CLI_TIMEOUT", "600")))
+        lines = [l for l in r.stdout.splitlines() if l.strip().startswith("{")]
+        try:
+            out = json.loads(lines[-1]) if lines else None
+        except ValueError:
+            out = None
+        if not out:
+            raise RuntimeError(f"agy CLI failed (exit {r.returncode}): {(r.stderr or r.stdout)[-300:]}")
+        if out.get("status") != "SUCCESS":
+            raise RuntimeError(f"agy CLI error ({out.get('status')}): {str(out.get('error') or out.get('response'))[:300]}")
+        self.conv_id = out.get("conversation_id") or self.conv_id
+        u = out.get("usage") or {}
+        self.usage["input_tokens"] += u.get("input_tokens", 0)
+        self.usage["output_tokens"] += u.get("output_tokens", 0)
+        text = out.get("response") or ""
+        m = re.search(r"```(?:python|py)?[ \t]*\n(.*?)```", text, re.S)
+        return text, ([(f"agy-{len(text)}", m.group(1))] if m else [])
+
+    def results(self, results, note=None):
+        body = "\n\n".join(f"run_python result:\n{t}" for _, t in results)
+        self.next_prompt = (body + ("\n\n" + note if note else "")).strip()
+
+    def close(self):
+        shutil.rmtree(getattr(self, "cwd", ""), ignore_errors=True)
+
+    def __del__(self):
+        self.close()
+
+
+MODEL_ALIASES = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5",
+                 "hydrogen": "gemini-4-hydrogen-low", "carbon": "gemini-4-carbon-low", "neon": "gemini-4-neon-low"}
 
 
 def make_llm(system, user, instruction, model=None):
     if CFG["provider"] == "mock":
         import mock_llm
         return mock_llm.MockLLM(system, user, instruction)
-    if CFG["provider"] in ("anthropic", "claude-cli"):
+    if CFG["provider"] in ("anthropic", "claude-cli", "agy-cli"):
         model = MODEL_ALIASES.get(model, model)
-    return {"anthropic": Anthropic, "openai": OpenAICompat, "claude-cli": ClaudeCLI}[CFG["provider"]](system, user, model)
+    providers = {"anthropic": Anthropic, "openai": OpenAICompat, "claude-cli": ClaudeCLI, "agy-cli": AgyCLI}
+    return providers[CFG["provider"]](system, user, model)
 
 
 # ------------------------------------------------------------------ agent loop

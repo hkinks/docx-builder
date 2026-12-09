@@ -344,8 +344,11 @@
 
         <label for="model">Model override (optional)</label>
         <div class="row">
-          <input id="model" type="text" list="modelSuggestions" placeholder="Server default (e.g. haiku, sonnet)" style="flex:1">
+          <input id="model" type="text" list="modelSuggestions" placeholder="Server default (e.g. gemini-4-hydrogen-low, haiku)" style="flex:1">
           <datalist id="modelSuggestions">
+            <option value="gemini-4-hydrogen-low"></option>
+            <option value="gemini-4-carbon-low"></option>
+            <option value="gemini-4-neon-low"></option>
             <option value="haiku"></option>
             <option value="sonnet"></option>
             <option value="opus"></option>
