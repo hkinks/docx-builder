@@ -1,0 +1,56 @@
+{
+ "id": "merge_three_with_contents",
+ "category": "merge",
+ "instruction": "Three documents are attached (merge_ch_a.docx, merge_ch_b.docx, merge_ch_c.docx). Combine them into ONE document in the order a, b, c. Start with a Heading 1 'Contents' followed by a plain list of the three chapter titles (Sales, Operations, Finance) as bullet items, then each source document's content starting on a new page. Keep the chapter headings as Heading 1.",
+ "inputs": [
+  "merge_ch_a",
+  "merge_ch_b",
+  "merge_ch_c"
+ ],
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "heading",
+   "text": "Contents",
+   "level": 1
+  },
+  {
+   "type": "first_blocks_contain",
+   "text": "Contents",
+   "n": 1
+  },
+  {
+   "type": "style_used",
+   "style": "List Bullet",
+   "min": 3
+  },
+  {
+   "type": "order",
+   "first": "Contents",
+   "second": "Sales content alpha."
+  },
+  {
+   "type": "order",
+   "first": "Sales content alpha.",
+   "second": "Operations content beta."
+  },
+  {
+   "type": "order",
+   "first": "Operations content beta.",
+   "second": "Finance content gamma."
+  },
+  {
+   "type": "text_present",
+   "text": "Finance closing remark gamma."
+  },
+  {
+   "type": "page_breaks",
+   "min": 2
+  }
+ ]
+}

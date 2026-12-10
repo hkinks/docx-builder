@@ -1,0 +1,59 @@
+{
+ "id": "merge_append_appendix",
+ "category": "merge",
+ "instruction": "Two documents are attached: the first is the main report, the second (merge_annex_data.docx) holds measurement data. Append the content of the second document to the end of the first as 'Appendix A': a new page with the heading 'Appendix A' (Heading 1), followed by all content of the second document in its original order, with its table and bullet list intact.",
+ "inputs": [
+  "merge_main",
+  "merge_annex_data"
+ ],
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "heading",
+   "text": "Appendix A",
+   "level": 1
+  },
+  {
+   "type": "page_break_before",
+   "text": "Appendix A"
+  },
+  {
+   "type": "order",
+   "first": "Conclusion text",
+   "second": "Appendix A"
+  },
+  {
+   "type": "order",
+   "first": "Appendix A",
+   "second": "Measurements were taken weekly"
+  },
+  {
+   "type": "order",
+   "first": "Measurements were taken weekly",
+   "second": "Source: depot logs"
+  },
+  {
+   "type": "table",
+   "cols": 2,
+   "rows_min": 4,
+   "header": [
+    "Week",
+    "Delay (h)"
+   ]
+  },
+  {
+   "type": "style_of",
+   "text": "Source: driver reports",
+   "style": "List Bullet"
+  },
+  {
+   "type": "text_present",
+   "text": "Atlas is the 2027 logistics programme."
+  }
+ ]
+}

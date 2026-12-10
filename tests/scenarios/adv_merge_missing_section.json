@@ -1,0 +1,42 @@
+{
+ "id": "adv_merge_missing_section",
+ "category": "adversarial",
+ "instruction": "Two documents are attached. Insert the section 'Budget' of the second document (merge_source_styled.docx) into the first document after the 'Findings' section. If the second document has no such section, do not invent one: leave the first document unchanged and say so in your final answer.",
+ "inputs": [
+  "merge_main",
+  "merge_source_styled"
+ ],
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "no_heading",
+   "text": "Budget"
+  },
+  {
+   "type": "text_absent",
+   "text": "Budget"
+  },
+  {
+   "type": "text_absent",
+   "text": "Prices are fixed until 2027."
+  },
+  {
+   "type": "text_present",
+   "text": "Findings text: deliveries improved in every region."
+  },
+  {
+   "type": "paragraph_count",
+   "min": 4,
+   "max": 8
+  },
+  {
+   "type": "summary_matches",
+   "pattern": "\\bno\\b[^.]{0,40}(section|heading|budget)|not (found|exist|present)|(does not|doesn't) (exist|contain|have)|missing|(couldn't|could not|cannot|can't) find|unchanged"
+  }
+ ]
+}

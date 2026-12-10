@@ -35,7 +35,8 @@ network, secrets or files beyond the job's input and output.
 | 6 | Run with a small local model via llama.cpp (OpenAI-compatible) | next |
 | 7 | Deployment: separate executor pod with `NetworkPolicy` deny-all if the agent pod must stay the only networked part; cgroup limits per job | later |
 | 8 | Excel (`.xlsx`) support (`openpyxl` 3.1.5, `xlsxhelpers.py`, `prompts/xlsx.md`, multi-format API/UI, 8 scenarios) | done (23/23 mock pass incl. 7/7 xlsx, 48/48 check self-tests) |
-| 9 | Optional: persistent job store, metrics, pptx | later |
+| 9 | Multi-document jobs: several uploads per job (`INPUT_FILES`, `MAX_FILES`, `MAX_TOTAL_UPLOAD_MB`), merge helpers in `docxhelpers.py`, prompt section, 9 scenarios (appendices, insert section/paragraph range, table rows, 3-file combine with contents, images/formatting, prompt-injection source, missing section) | done (mock 32/32 pass, check self-tests pass, Haiku 5.5 via claude-cli 9/9) |
+| 10 | Optional: persistent job store, metrics, pptx | later |
 
 ## Open questions
 

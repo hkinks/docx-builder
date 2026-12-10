@@ -247,6 +247,21 @@ def first_blocks_contain(ctx, text, n=3):
     return any(text.lower() in t.lower() for t in texts), f"{text!r} in first {n} blocks"
 
 
+def image_count(ctx, min=1):
+    n = len(ctx["doc"].element.body.xpath(".//pic:pic"))
+    return n >= min, f"{n} inline pictures (>= {min})"
+
+
+def no_heading(ctx, text):
+    hs = [p.text for p in _headings(ctx["doc"]) if text.lower() in p.text.lower()]
+    return not hs, f"headings containing {text!r}: {hs}"
+
+
+def summary_matches(ctx, pattern):
+    s = ctx["job"].get("summary") or ""
+    return bool(re.search(pattern, s, re.I)), f"summary {s[:120]!r} ~ /{pattern}/"
+
+
 def status(ctx, expected):
     got = ctx["job"].get("status")
     return got in expected, f"status {got} in {expected}"
@@ -403,7 +418,7 @@ def xlsx_comments(ctx, min=1, contains=None, sheet=None):
 
 CHECKS = {k: v for k, v in globals().items() if callable(v) and not k.startswith("_")
           and k not in ("Table", "qn")}
-NEEDS_DOC = set(CHECKS) - {"status", "log_absent"}
+NEEDS_DOC = set(CHECKS) - {"status", "log_absent", "summary_matches"}
 
 
 def run_checks(checks, doc, job):

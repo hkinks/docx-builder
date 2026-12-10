@@ -1,0 +1,44 @@
+{
+ "id": "merge_tables_files",
+ "category": "merge",
+ "instruction": "Two documents are attached, each with a Name/Role table. Add all data rows of the table in the second document (merge_tab_b.docx) to the table in the first document, so the first document has ONE table with a single header row and all 5 people. Do not copy the second document's heading.",
+ "inputs": [
+  "merge_tab_a",
+  "merge_tab_b"
+ ],
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "table_count",
+   "n": 1
+  },
+  {
+   "type": "table",
+   "cols": 2,
+   "rows_min": 6,
+   "header": [
+    "Name",
+    "Role"
+   ]
+  },
+  {
+   "type": "text_present",
+   "text": "Tiit",
+   "where": "tables"
+  },
+  {
+   "type": "text_present",
+   "text": "Mari",
+   "where": "tables"
+  },
+  {
+   "type": "text_absent",
+   "text": "New members"
+  }
+ ]
+}

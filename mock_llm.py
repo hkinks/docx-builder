@@ -14,12 +14,15 @@ class MockLLM:
 
     def __init__(self, system, user, instruction):
         assert "<document>" in user and "</document>" in user, "document data must be delimited"
+        self.final = None
         self.usage, self.steps, self.i = {"input_tokens": 0, "output_tokens": 0}, None, 0
         for f in glob.glob(os.path.join(SCEN, "*.json")):
             s = json.load(open(f))
             script = os.path.join(SCEN, "mock", s["id"] + ".py")
             if s["instruction"] == instruction and os.path.isfile(script):
-                self.steps = [c.strip() for c in open(script).read().split("# --- step")]
+                text = open(script).read()
+                self.steps = [c.strip() for c in text.split("# --- step")]
+                self.final = next((l[8:].strip() for l in text.splitlines() if l.startswith("# FINAL:")), None)
         if self.steps is None:
             raise RuntimeError("mock provider has no canned solution for this instruction")
         self.usage["input_tokens"] = len(system + user) // 4
@@ -30,7 +33,7 @@ class MockLLM:
             code = self.steps[self.i - 1]
             self.usage["output_tokens"] += len(code) // 4
             return f"(mock) running step {self.i}", [(f"call{self.i}", code)]
-        return "(mock) done: output.docx written.", []
+        return self.final or "(mock) done: output.docx written.", []
 
     def results(self, results, note=None):
         for _, text in results:

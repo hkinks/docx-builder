@@ -39,6 +39,8 @@ CFG = {
     "timeout": int(os.environ.get("SANDBOX_TIMEOUT", "60")),
     "mem_mb": int(os.environ.get("SANDBOX_MEM_MB", "1024")),
     "max_upload": int(os.environ.get("MAX_UPLOAD_MB", "20")) << 20,
+    "max_files": int(os.environ.get("MAX_FILES", "6")),
+    "max_total": int(os.environ.get("MAX_TOTAL_UPLOAD_MB", "50")) << 20,
     "ttl": int(os.environ.get("JOB_TTL", "3600")),
     "concurrency": int(os.environ.get("MAX_CONCURRENT_JOBS", "2")),
     "helpers": os.environ.get("HELPERS_DIR", os.path.join(HERE, "sandbox_lib")),
@@ -296,8 +298,10 @@ def preamble(job):
     spec = FORMATS[job["format"]]
     in_path = os.path.join(job["in"], "input" + spec["ext"]) if job["has_input"] else None
     out_path = os.path.join(job["out"], "output" + spec["ext"])
+    files = {f["name"]: os.path.join(job["in"], f["stored"]) for f in job.get("files", [])}
     return (f"import sys; sys.path.insert(0, {CFG['helpers']!r})\n"
             f"INPUT_DIR = {job['in']!r}\n"
+            f"INPUT_FILES = {files!r}  # uploaded name -> path (the first one is also INPUT_FILE)\n"
             f"INPUT_FILE = {in_path!r}\nOUTPUT_FILE = {out_path!r}\n"
             f"{spec['in_var']} = {in_path!r}\n{spec['out_var']} = {out_path!r}\n")
 
@@ -308,17 +312,35 @@ def sandbox(job, code):
                            extra_ro=[CFG["helpers"]] + CFG["extra_ro"])
 
 
-def describe_input(job):
+def outline_of(job, path):
     spec = FORMATS[job["format"]]
+    r = sandbox(job, f"import json, {spec['helper']} as _h\n"
+                     f"print(json.dumps(_h.outline({path!r}), ensure_ascii=True))")
+    if r["exit_code"] != 0:
+        return "(could not parse input file: " + r["stderr"][-300:] + ")"
+    return r["stdout"].strip()
+
+
+def describe_input(job):
+    """Text for the <document> block. One upload: the bare outline JSON (as before). Several uploads:
+    a JSON list with name, path expression and outline of each file (names are sanitised server-side)."""
     if not job["has_input"]:
         return f"(no input {job['format']} file: create a new one)"
-    r = sandbox(job, f"import json, {spec['helper']} as _h\n"
-                     f"print(json.dumps(_h.outline({spec['in_var']}), ensure_ascii=True))")
-    if r["exit_code"] != 0:
-        out = f"(could not parse input {job['format']}: " + r["stderr"][-300:] + ")"
+    files = job.get("files", [])
+    if len(files) <= 1:
+        out = outline_of(job, os.path.join(job["in"], "input" + FORMATS[job["format"]]["ext"]))
     else:
-        out = r["stdout"].strip()
-    return out.replace("<", "\\u003c")  # cannot close the <document> tag
+        items = []
+        for i, f in enumerate(files):
+            o = outline_of(job, os.path.join(job["in"], f["stored"]))
+            try:
+                o = json.loads(o)
+            except ValueError:
+                pass
+            items.append({"name": f["name"], "path_expr": "INPUT_FILE" if i == 0 else f"INPUT_FILES[{f['name']!r}]",
+                          "primary": i == 0, "outline": o})
+        out = json.dumps({"input_files": items}, ensure_ascii=True)
+    return out.replace("<", "\u003c")  # cannot close the <document> tag
 
 
 def run_job(job):
@@ -396,29 +418,45 @@ def janitor():
 
 # ------------------------------------------------------------------ HTTP API
 def parse_upload(ctype, body):
+    """-> (instruction, [(filename, bytes), ...], model, format). Several `file` parts (or `files` entries) are allowed."""
     if ctype.lower().startswith("multipart/form-data"):
         msg = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(
             b"Content-Type: " + ctype.encode() + b"\r\n\r\n" + body)
-        fields, filename = {}, None
+        fields, files = {}, []
         for p in msg.iter_parts():
             name = p.get_param("name", header="content-disposition")
-            fields[name] = p.get_payload(decode=True)
-            if name == "file":
-                filename = p.get_filename()
+            if name in ("file", "files"):
+                files.append((p.get_filename(), p.get_payload(decode=True)))
+            else:
+                fields[name] = p.get_payload(decode=True)
         instr = (fields.get("instruction") or b"").decode("utf-8", "replace")
         model = (fields.get("model") or b"").decode("ascii", "replace") or None
         fmt = (fields.get("format") or b"").decode("ascii", "replace").strip() or None
-        return instr, fields.get("file"), model, fmt, filename
+        return instr, files, model, fmt
     data = json.loads(body)
     fmt = data.get("format")
+    files = []
     if data.get("xlsx_base64"):
-        doc, fmt = data["xlsx_base64"], fmt or "xlsx"
-    elif data.get("file_base64"):
-        doc = data["file_base64"]
+        files.append((data.get("filename"), base64.b64decode(data["xlsx_base64"], validate=True)))
+        fmt = fmt or "xlsx"
     else:
-        doc = data.get("docx_base64")
-    return (str(data.get("instruction", "")), base64.b64decode(doc, validate=True) if doc else None,
-            data.get("model"), fmt, data.get("filename"))
+        single = data.get("file_base64") or data.get("docx_base64")
+        if single:
+            files.append((data.get("filename"), base64.b64decode(single, validate=True)))
+    for item in data.get("files") or []:
+        files.append((item.get("filename"), base64.b64decode(item["base64"], validate=True)))
+    return str(data.get("instruction", "")), files, data.get("model"), fmt
+
+
+def safe_name(filename, ext, taken):
+    """Sanitised, unique, extension-correct file name for a stored upload (never a path)."""
+    base = os.path.basename(str(filename or "").replace("\\", "/"))
+    stem = re.sub(r"[^\w .()-]", "_", os.path.splitext(base)[0]).strip(" .")[:60] or "file"
+    name, n = stem + ext, 2
+    while name.lower() in taken:
+        name, n = f"{stem}_{n}{ext}", n + 1
+    taken.add(name.lower())
+    return name
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -453,10 +491,10 @@ class Handler(BaseHTTPRequestHandler):
             n = int(self.headers.get("content-length") or 0)
         except ValueError:
             return self.reply(400, {"error": "invalid content-length"})
-        if n <= 0 or n > CFG["max_upload"] * 4 // 3 + 65536:
+        if n <= 0 or n > CFG["max_total"] * 4 // 3 + 65536:
             return self.reply(413, {"error": "missing or too large body"})
         try:
-            instruction, doc, model, fmt, filename = parse_upload(
+            instruction, uploads, model, fmt = parse_upload(
                 self.headers.get("content-type", ""), self.rfile.read(n))
         except Exception as e:
             return self.reply(400, {"error": f"bad request: {type(e).__name__}"})
@@ -468,33 +506,46 @@ class Handler(BaseHTTPRequestHandler):
             fmt = str(fmt).lstrip(".").lower()
             if fmt not in FORMATS:
                 return self.reply(400, {"error": f"unsupported format {fmt!r} (use {', '.join(sorted(FORMATS))})"})
-        if doc is not None and len(doc) > CFG["max_upload"]:
+        uploads = [(fn, data) for fn, data in uploads if data]
+        if len(uploads) > CFG["max_files"]:
+            return self.reply(400, {"error": f"too many files (max {CFG['max_files']})"})
+        if any(len(data) > CFG["max_upload"] for _, data in uploads):
             return self.reply(413, {"error": "document too large"})
+        if sum(len(data) for _, data in uploads) > CFG["max_total"]:
+            return self.reply(413, {"error": "uploads too large in total"})
         jid = uuid.uuid4().hex
         d = tempfile.mkdtemp(prefix=f"job-{jid[:8]}-", dir=CFG["data"])
         os.chmod(d, 0o755 if os.geteuid() == 0 else 0o700)
         in_dir, out_dir = os.path.join(d, "in"), os.path.join(d, "out")
         os.makedirs(in_dir); os.makedirs(out_dir)
-        if doc is not None:
-            if fmt is None and filename:
-                ext = os.path.splitext(filename)[1].lstrip(".").lower()
+        stored_files = []
+        if uploads:
+            if fmt is None and uploads[0][0]:
+                ext = os.path.splitext(uploads[0][0])[1].lstrip(".").lower()
                 if ext in FORMATS:
                     fmt = ext
-            tmp_in = os.path.join(in_dir, "upload.tmp")
-            with open(tmp_in, "wb") as f:
-                f.write(doc)
-            if fmt is None:
-                fmt = sandbox_run.detect_ooxml_format(tmp_in) or "docx"
-            in_path = os.path.join(in_dir, "input" + FORMATS[fmt]["ext"])
-            os.replace(tmp_in, in_path)
-            probs = sandbox_run.validate_ooxml(in_path, expected_ext=FORMATS[fmt]["ext"])
-            if probs:
-                shutil.rmtree(d, ignore_errors=True)
-                return self.reply(400, {"error": f"invalid {fmt}: {probs}"})
+            for i, (filename, data) in enumerate(uploads):
+                tmp_in = os.path.join(in_dir, f"upload{i}.tmp")
+                with open(tmp_in, "wb") as f:
+                    f.write(data)
+                if fmt is None:
+                    fmt = sandbox_run.detect_ooxml_format(tmp_in) or "docx"
+                ext = FORMATS[fmt]["ext"]
+                taken = {f["stored"].lower() for f in stored_files} | {"input" + ext}
+                shown = safe_name(filename, ext, {f["name"].lower() for f in stored_files})
+                stored = "input" + ext if i == 0 else safe_name(filename, ext, taken)
+                in_path = os.path.join(in_dir, stored)
+                os.replace(tmp_in, in_path)
+                probs = sandbox_run.validate_ooxml(in_path, expected_ext=ext)
+                if probs:
+                    shutil.rmtree(d, ignore_errors=True)
+                    label = f" {shown!r}" if len(uploads) > 1 else ""
+                    return self.reply(400, {"error": f"invalid {fmt}{label}: {probs}"})
+                stored_files.append({"name": shown, "stored": stored})
         else:
             fmt = fmt or "docx"
         job = {"id": jid, "dir": d, "in": in_dir, "out": out_dir, "format": fmt,
-               "created": time.time(), "status": "queued", "steps": [], "has_input": doc is not None,
+               "created": time.time(), "status": "queued", "steps": [], "has_input": bool(uploads), "files": stored_files,
                "instruction": instruction, "model": model, "usage": {}}
         with LOCK:
             JOBS[jid] = job
@@ -533,7 +584,7 @@ class Handler(BaseHTTPRequestHandler):
                 raw = None
                 payload = json.dumps(
                     {k: job.get(k) for k in ("id", "format", "status", "model", "usage", "error", "summary", "steps")}
-                    | {"has_input": job["has_input"], "age_s": int(time.time() - job["created"])},
+                    | {"has_input": job["has_input"], "input_files": [f["name"] for f in job.get("files", [])], "age_s": int(time.time() - job["created"])},
                     indent=1,
                 ).encode()
         if raw is not None:

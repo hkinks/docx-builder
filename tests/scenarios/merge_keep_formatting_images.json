@@ -1,0 +1,50 @@
+{
+ "id": "merge_keep_formatting_images",
+ "category": "merge",
+ "instruction": "Two documents are attached. Copy the 'Architecture' section of the second document (merge_image_src.docx: heading, text, picture, caption and bullet list, up to but not including 'Costs') into the first document directly after the Introduction paragraph, before the 'Findings' heading. The picture, the bold text and the bullet list formatting must be preserved.",
+ "inputs": [
+  "merge_main",
+  "merge_image_src"
+ ],
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "heading",
+   "text": "Architecture",
+   "level": 1
+  },
+  {
+   "type": "image_count",
+   "min": 1
+  },
+  {
+   "type": "run_format",
+   "text": "three tiers",
+   "bold": true
+  },
+  {
+   "type": "style_of",
+   "text": "Web tier",
+   "style": "List Bullet"
+  },
+  {
+   "type": "order",
+   "first": "Atlas is the 2027 logistics programme.",
+   "second": "Architecture"
+  },
+  {
+   "type": "order",
+   "first": "Figure 1: tier diagram",
+   "second": "Findings text"
+  },
+  {
+   "type": "text_absent",
+   "text": "Hosting costs"
+  }
+ ]
+}

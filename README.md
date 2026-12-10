@@ -40,7 +40,7 @@ Both `.docx` and `.xlsx` files are **ZIP archives** (Open Packaging Conventions 
    - Word outlines include paragraphs, styles, tables, sections, headers/footers, and comments; Excel outlines include sheet names, dimensions, preview rows/formulas, freeze panes, AutoFilters, merged cells, tables, and charts.
 3. **LLM Script Generation:**
    - The model receives [prompts/system.md](prompts/system.md) (Word) or [prompts/xlsx.md](prompts/xlsx.md) (Excel) plus the user instruction and the JSON-escaped `<document>` outline.
-   - **Word (`.docx`):** Uses `python-docx` + [sandbox_lib/docxhelpers.py](sandbox_lib/docxhelpers.py) (`replace_text_preserving_runs`, `replace_everywhere`, `insert_paragraph_after`, `delete_block`, `set_cell_shading`, `set_table_borders`, `add_page_number_field`, `add_toc`, `add_comment`, `tracked_insert`, `tracked_delete_run`).
+   - **Word (`.docx`):** Uses `python-docx` + [sandbox_lib/docxhelpers.py](sandbox_lib/docxhelpers.py) (`replace_text_preserving_runs`, `replace_everywhere`, `insert_paragraph_after`, `delete_block`, `set_cell_shading`, `set_table_borders`, `add_page_number_field`, `add_toc`, `add_comment`, `tracked_insert`, `tracked_delete_run`; for combining documents `section_blocks`, `blocks_between`, `import_blocks`, `append_document`, which carry styles, numbering, images and hyperlinks across).
    - **Excel (`.xlsx`):** Uses `openpyxl` + [sandbox_lib/xlsxhelpers.py](sandbox_lib/xlsxhelpers.py) with live Excel formulas (`=SUM`, `=IF`, cross-sheet refs) and helpers (`style_header_row`, `set_range_borders`, `autofit_columns`, `format_range`, `replace_everywhere`, `append_summary_row`, `add_table`, `add_bar_chart`, `add_line_chart`, `add_highlight_rule`, `add_comment`, `set_print_setup`).
 4. **Sandboxed Execution & Self-Correction:**
    - Each script runs inside `sandbox_run.py` with preset variables (`INPUT_DOCX`/`OUTPUT_DOCX` or `INPUT_XLSX`/`OUTPUT_XLSX`, plus `INPUT_FILE`, `OUTPUT_FILE`, `INPUT_DIR`).
@@ -160,6 +160,8 @@ curl -s -H 'Authorization: Bearer secret' \
   http://localhost:8000/jobs/$ID/result
 ```
 
+**Combining several documents:** repeat the `file` part (multipart) or send `"files": [{"filename": "b.docx", "base64": "..."}]` in JSON. The first file is the main one (`INPUT_DOCX`/`INPUT_FILE`, stored as `input.docx`); all files are listed in the sandbox variable `INPUT_FILES` (`{uploaded name: path}`, read-only, names sanitised) and in the `<document>` block with one outline each. All files must be the same format and are validated like a single upload. Limits: `MAX_FILES` (6), `MAX_UPLOAD_MB` per file, `MAX_TOTAL_UPLOAD_MB` (50) total. Single-file clients are unchanged.
+
 You can also upload files via JSON using `{"instruction": "...", "file_base64": "...", "format": "xlsx"}` (or `docx_base64` / `xlsx_base64`).
 
 ---
@@ -178,7 +180,9 @@ Settings can be passed as environment variables or as `KEY=VALUE` lines in `$ENV
 | `DATA_DIR` | system temp dir | Parent directory for per-job `in/` and `out/` folders |
 | `JOB_TTL` | `3600` | Seconds before finished jobs and their files are deleted |
 | `MAX_CONCURRENT_JOBS` | `2` | Maximum jobs running simultaneously |
-| `MAX_UPLOAD_MB` | `20` | Maximum uploaded `.docx` size |
+| `MAX_UPLOAD_MB` | `20` | Maximum size of one uploaded file |
+| `MAX_FILES` | `6` | Maximum number of uploaded files per job |
+| `MAX_TOTAL_UPLOAD_MB` | `50` | Maximum total size of all uploaded files per job |
 | `MAX_STEPS` | `8` | Maximum LLM turns per job |
 
 ### LLM Providers
@@ -257,7 +261,7 @@ docker run --rm docx-builder python test_sandbox.py
 
 ### 2. Helper & Check Self-Tests + Offline Scenario Suite
 
-The test suite includes 33 scenarios (`tests/scenarios/*.json`) covering document creation, editing, and adversarial inputs (prompt injection, huge/garbage uploads), with automatic checks in [tests/checks.py](tests/checks.py) and generated fixtures in [tests/fixtures.py](tests/fixtures.py):
+The test suite includes 42 scenarios (incl. 9 multi-document merge scenarios: `merge_*` and `adv_merge_*`, with several input files) (`tests/scenarios/*.json`) covering document creation, editing, and adversarial inputs (prompt injection, huge/garbage uploads), with automatic checks in [tests/checks.py](tests/checks.py) and generated fixtures in [tests/fixtures.py](tests/fixtures.py):
 
 ```bash
 docker run -d --name sbx-agent -e LLM_PROVIDER=mock -e API_TOKEN=t docx-builder
@@ -310,7 +314,7 @@ tests/
   fixtures.py           Programmatic .docx fixture generator (no binaries in git)
   run_scenarios.py      End-to-end scenario runner with model escalation
   fake_llm_api.py       Offline fake Anthropic/OpenAI endpoint for adapter testing
-  scenarios/            33 JSON scenario definitions + 14 canned mock scripts
+  scenarios/            42 JSON scenario definitions (+8 xlsx) with canned mock scripts
 test_sandbox.py         12-case sandbox escape & resource-limit test suite
 docs/
   architecture.png      Rendered architecture & trust-boundary diagram

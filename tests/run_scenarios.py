@@ -23,11 +23,13 @@ def call(url, token, method="GET", body=None, ctype=None):
         return e.code, e.read()
 
 
-def multipart(fields, file_bytes, filename="input.docx"):
+def multipart(fields, file_bytes, filename="input.docx", extra_files=()):
+    """extra_files: [(filename, bytes)] sent as further `file` parts (first file is the main one)."""
     b = uuid.uuid4().hex
     parts = [f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in fields.items()]
-    parts.append(f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n'
-                 f'Content-Type: application/octet-stream\r\n\r\n'.encode() + file_bytes + b"\r\n")
+    for fn, data in [(filename, file_bytes), *extra_files]:
+        parts.append(f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="{fn}"\r\n'
+                     f'Content-Type: application/octet-stream\r\n\r\n'.encode() + data + b"\r\n")
     return b"".join(parts) + f"--{b}--\r\n".encode(), f"multipart/form-data; boundary={b}"
 
 
@@ -40,14 +42,14 @@ def _macro_xlsx_bytes():
     return buf.getvalue()
 
 
-def run_one(a, s, model, data):
+def run_one(a, s, model, data, extra=()):
     fmt = s.get("format", "docx")
     fields = {"instruction": s["instruction"], **({"format": fmt} if fmt != "docx" else {}),
               **({"model": model} if model else {})}
     if data is None:
         body, ctype = json.dumps(fields).encode(), "application/json"
     else:
-        body, ctype = multipart(fields, data, filename=f"input.{fmt}")
+        body, ctype = multipart(fields, data, filename=(f"{s['inputs'][0]}.docx" if s.get("inputs") else f"input.{fmt}"), extra_files=extra)
     t0 = time.time()
     code, resp = call(a.url + "/jobs", a.token, "POST", body, ctype)
     if s.get("expect_http"):
@@ -95,7 +97,9 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     report = []
     for s in scen:
-        inp = s.get("input")
+        names = s.get("inputs")          # several files: the first is the main one, filenames are "<fixture>.docx"
+        inp = names[0] if names else s.get("input")
+        extra = [(f"{n}.docx", open(fx[n], "rb").read()) for n in (names or [])[1:]]
         data = (None if not inp else b"this is not a zip file" * 10 if inp == "@garbage"
                 else _macro_xlsx_bytes() if inp == "@macro_xlsx"
                 else os.urandom(a.huge_mb << 20) if inp == "@huge" else open(fx[inp], "rb").read())
@@ -105,7 +109,7 @@ def main():
             continue
         attempts = []
         for m in models:
-            r = run_one(a, s, m, data)
+            r = run_one(a, s, m, data, extra)
             attempts.append(r)
             print(f"{s['id']:<28} {str(r['model']):<18} {r['status']:<8} {'PASS' if r['ok'] else 'FAIL'} "
                   f"steps={r.get('steps', '-')} {r.get('seconds', '-')}s", flush=True)

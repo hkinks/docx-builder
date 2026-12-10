@@ -1,0 +1,49 @@
+{
+ "id": "merge_insert_paragraphs",
+ "category": "merge",
+ "instruction": "Two documents are attached. Copy paragraphs 'Source paragraph 3.' to 'Source paragraph 5.' (inclusive, three paragraphs) from the second document (merge_source_paras.docx) into the first document, directly after the paragraph 'Atlas is the 2027 logistics programme.' under the Introduction heading, as ordinary paragraphs in the same order. Nothing else from the second document.",
+ "inputs": [
+  "merge_main",
+  "merge_source_paras"
+ ],
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "order",
+   "first": "Atlas is the 2027 logistics programme.",
+   "second": "Source paragraph 3."
+  },
+  {
+   "type": "order",
+   "first": "Source paragraph 3.",
+   "second": "Source paragraph 4."
+  },
+  {
+   "type": "order",
+   "first": "Source paragraph 4.",
+   "second": "Source paragraph 5."
+  },
+  {
+   "type": "order",
+   "first": "Source paragraph 5.",
+   "second": "Findings text"
+  },
+  {
+   "type": "text_absent",
+   "text": "Source paragraph 2."
+  },
+  {
+   "type": "text_absent",
+   "text": "Source paragraph 6."
+  },
+  {
+   "type": "text_absent",
+   "text": "Source text"
+  }
+ ]
+}

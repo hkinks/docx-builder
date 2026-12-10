@@ -360,11 +360,11 @@
         <textarea id="instruction" maxlength="20000" required
           placeholder="Describe the .docx or .xlsx to create, or how to modify the uploaded file..."></textarea>
 
-        <label id="fileLabel">Input .docx / .xlsx (optional — leave empty to create a new file)</label>
+        <label id="fileLabel">Input .docx / .xlsx files (optional — several allowed, e.g. to combine documents; the first is the main one)</label>
         <div id="dropzone" class="dropzone" tabindex="0">
-          Drop a <strong>.docx</strong> or <strong>.xlsx</strong> file here or click to browse (max 20 MB)
+          Drop one or more <strong>.docx</strong> or <strong>.xlsx</strong> files here or click to browse (max 20 MB each)
         </div>
-        <input id="fileInput" type="file" accept=".docx,.xlsx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="hidden">
+        <input id="fileInput" type="file" multiple accept=".docx,.xlsx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="hidden">
         <div id="fileRow" class="file-row hidden">
           <span id="fileMeta"></span>
           <button id="clearFile" type="button">Remove</button>
@@ -483,7 +483,7 @@
 
   const state = {
     format: "docx",
-    file: null,
+    files: [],
     jobs: [],
     activeId: null,
     activeFormat: "docx",
@@ -553,32 +553,33 @@
   $("instruction").addEventListener("input", updateCharCount);
 
   // File dropzone
-  function setFile(f) {
-    state.file = f || null;
-    if (!state.file) {
+  function setFiles(list, append) {
+    state.files = (append ? state.files : []).concat(Array.from(list || []));
+    if (!state.files.length) {
       $("fileRow").classList.add("hidden");
       $("fileInput").value = "";
       return;
     }
-    const lower = state.file.name.toLowerCase();
+    const lower = state.files[0].name.toLowerCase();
     if (lower.endsWith(".xlsx")) setFormat("xlsx");
     else if (lower.endsWith(".docx")) setFormat("docx");
-    const mb = (state.file.size / (1024 * 1024)).toFixed(2);
-    $("fileMeta").textContent = `${state.file.name} (${mb} MB)`;
+    $("fileMeta").textContent = state.files.map((f, i) =>
+      `${i === 0 && state.files.length > 1 ? "[main] " : ""}${f.name} (${(f.size / (1024 * 1024)).toFixed(2)} MB)`).join("; ");
     $("fileRow").classList.remove("hidden");
   }
+  const setFile = (f) => setFiles(f ? [f] : []);
   $("dropzone").addEventListener("click", () => $("fileInput").click());
   $("dropzone").addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("fileInput").click(); }
   });
-  $("fileInput").addEventListener("change", (e) => setFile(e.target.files[0]));
-  $("clearFile").addEventListener("click", () => setFile(null));
+  $("fileInput").addEventListener("change", (e) => setFiles(e.target.files));
+  $("clearFile").addEventListener("click", () => setFiles([]));
   $("dropzone").addEventListener("dragover", (e) => { e.preventDefault(); $("dropzone").classList.add("drag"); });
   $("dropzone").addEventListener("dragleave", () => $("dropzone").classList.remove("drag"));
   $("dropzone").addEventListener("drop", (e) => {
     e.preventDefault();
     $("dropzone").classList.remove("drag");
-    if (e.dataTransfer.files.length) setFile(e.dataTransfer.files[0]);
+    if (e.dataTransfer.files.length) setFiles(e.dataTransfer.files);
   });
 
   // Health check
@@ -608,7 +609,7 @@
   $("resetBtn").addEventListener("click", () => {
     $("instruction").value = "";
     $("model").value = "";
-    setFile(null);
+    setFiles([]);
     updateCharCount();
     showFormError("");
   });
@@ -632,12 +633,12 @@
     $("submitBtn").disabled = true;
     try {
       let opts = { method: "POST", headers: authHeaders() };
-      if (state.file) {
+      if (state.files.length) {
         const fd = new FormData();
         fd.append("instruction", instruction);
         fd.append("format", state.format);
         if (model) fd.append("model", model);
-        fd.append("file", state.file, state.file.name);
+        state.files.forEach((f) => fd.append("file", f, f.name));
         opts.body = fd;
       } else {
         const body = { instruction, format: state.format };
@@ -656,7 +657,7 @@
         format: data.format || state.format,
         status: data.status || "queued",
         instruction,
-        has_input: !!state.file,
+        has_input: state.files.length > 0,
       });
       renderHistory();
       selectJob(data.id);

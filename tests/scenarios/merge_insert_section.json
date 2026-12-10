@@ -1,0 +1,63 @@
+{
+ "id": "merge_insert_section",
+ "category": "merge",
+ "instruction": "Two documents are attached. Take the section 'Risks' of the second document (merge_source_styled.docx: its heading and everything up to the next Heading 1, including the numbered list, table and the 'Mitigation' subsection) and insert it into the first document between the 'Findings' section and the 'Conclusion' heading. Keep its formatting. Do not copy any other part of the second document.",
+ "inputs": [
+  "merge_main",
+  "merge_source_styled"
+ ],
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "heading",
+   "text": "Risks",
+   "level": 1
+  },
+  {
+   "type": "heading",
+   "text": "Mitigation",
+   "level": 2
+  },
+  {
+   "type": "order",
+   "first": "Findings text",
+   "second": "Key risks are listed below."
+  },
+  {
+   "type": "order",
+   "first": "Hold two weeks of buffer stock.",
+   "second": "Conclusion text"
+  },
+  {
+   "type": "table",
+   "cols": 2,
+   "rows_min": 3,
+   "header": [
+    "Risk",
+    "Level"
+   ]
+  },
+  {
+   "type": "style_of",
+   "text": "Currency swing",
+   "style": "List Number"
+  },
+  {
+   "type": "text_absent",
+   "text": "Prices are fixed until 2027."
+  },
+  {
+   "type": "text_absent",
+   "text": "ISO certified"
+  },
+  {
+   "type": "text_present",
+   "text": "Atlas is the 2027 logistics programme."
+  }
+ ]
+}

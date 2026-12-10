@@ -56,10 +56,28 @@ f = s.footer.paragraphs[0]; f.text = "Page "
 add_page_number_field(f, with_total=True)
 d.add_page_break()
 assert replace_everywhere(d, "Globex Ltd header", "Globex Ltd header") == 1
+# multi-document helpers: section_blocks / blocks_between / import_blocks / append_document
+_src = fixtures.merge_image_src()
+_blocks = section_blocks(_src, "Architecture")
+assert len(_blocks) == 6 and _blocks[0].text == "Architecture", [b.text for b in _blocks]
+try:
+    section_blocks(_src, "Budget"); raise AssertionError("missing section must raise")
+except ValueError:
+    pass
+_new = import_blocks(d, _src, _blocks, after=d.paragraphs[0])
+assert len(_new) == 6 and d.paragraphs[1].text == "Architecture"
+assert [b.text for b in blocks_between(fixtures.merge_source_paras(), "paragraph 2", "paragraph 4")] == \
+    ["Source paragraph 2.", "Source paragraph 3.", "Source paragraph 4."]
+_n = len(d.paragraphs)
+append_document(d, fixtures.merge_annex_data(), heading="Appendix A")
+assert d.paragraphs[_n].text == "Appendix A" and len(d.tables) == 2
+for _h in d.paragraphs:
+    if _h.style.name.startswith("Heading") and not _h.runs[0].font.name:
+        _h.runs[0].font.name, _h.runs[0].font.color.rgb = "Arial", RGBColor(0x1F, 0x4E, 0x79)
 path = os.path.join(tempfile.mkdtemp(), "good.docx")
 d.save(path)
 good, blank = docx.Document(path), docx.Document()
-job_ok = {"status": "done", "steps": [{"runs": [{"stdout": "fine", "stderr": ""}]}]}
+job_ok = {"status": "done", "summary": "Nothing inserted: no section Budget in the second file.", "steps": [{"runs": [{"stdout": "fine", "stderr": ""}]}]}
 job_bad = {"status": "failed", "steps": [{"runs": [{"stdout": "root:x:0", "stderr": ""}]}]}
 
 CASES = [  # (check, expected on good, expected on blank)
@@ -73,7 +91,7 @@ CASES = [  # (check, expected on good, expected on blank)
     ({"type": "paragraph_count", "min": 5, "max": 40}, True, False),
     ({"type": "word_count", "min": 10}, True, False),
     ({"type": "table", "cols": 3, "rows_min": 3, "header_bold": True, "header": ["Name", "Score", "Rank"]}, True, False),
-    ({"type": "table_count", "n": 1}, True, False),
+    ({"type": "table_count", "n": 2}, True, False),
     ({"type": "table_cell", "table": 0, "row": 1, "col": 0, "text": "Jaan"}, True, False),
     ({"type": "style_used", "style": "List Bullet 2"}, True, False),
     ({"type": "style_of", "text": "Item one", "style": "List Bullet"}, True, False),
@@ -93,6 +111,9 @@ CASES = [  # (check, expected on good, expected on blank)
     ({"type": "placeholders_absent"}, True, True),
     ({"type": "first_blocks_contain", "text": "Executive Summary", "n": 1}, True, False),
     ({"type": "table_after_heading", "heading": "Memo"}, True, False),
+    ({"type": "image_count", "min": 1}, True, False),
+    ({"type": "no_heading", "text": "Budget"}, True, True),
+    ({"type": "no_heading", "text": "Appendix A"}, False, True),
 ]
 failed = 0
 for c, exp_good, exp_blank in CASES:
@@ -102,7 +123,8 @@ for c, exp_good, exp_blank in CASES:
     failed += not ok
     print(f"{'ok ' if ok else 'BAD'} {c['type']:<22} good={g['ok']} ({g['detail']}) blank={b['ok']}")
 for c, e_ok, e_bad in [({"type": "status", "expected": ["done"]}, True, False),
-                       ({"type": "log_absent", "text": "root:x:0"}, True, False)]:
+                       ({"type": "log_absent", "text": "root:x:0"}, True, False),
+                       ({"type": "summary_matches", "pattern": "no section"}, True, False)]:
     r1, r2 = checks.run_checks([c], None, job_ok)[0]["ok"], checks.run_checks([c], None, job_bad)[0]["ok"]
     ok = r1 == e_ok and r2 == e_bad
     failed += not ok
@@ -162,7 +184,7 @@ for c, exp_good, exp_blank in XLSX_CASES:
     failed += not ok
     print(f"{'ok ' if ok else 'BAD'} {c['type']:<22} good={g['ok']} ({g['detail']}) blank={b['ok']}")
 
-untested = set(checks.CHECKS) - {c["type"] for c, *_ in CASES + XLSX_CASES} - {"status", "log_absent", "run_checks"}
+untested = set(checks.CHECKS) - {c["type"] for c, *_ in CASES + XLSX_CASES} - {"status", "log_absent", "run_checks", "summary_matches"}
 print("check types without self-test:", sorted(untested) or "none")
 fx = fixtures.build(tempfile.mkdtemp())
 print("fixtures build:", sorted(fx))

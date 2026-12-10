@@ -1,0 +1,55 @@
+{
+ "id": "merge_two_appendices",
+ "category": "merge",
+ "instruction": "Three documents are attached: the main report, merge_annex_data.docx and merge_annex_glossary.docx. Append the data file as 'Appendix A: Data' and the glossary file as 'Appendix B: Glossary', each on its own new page with the title as a Heading 1, in that order, after the existing content. Keep the content of each appendix in its original order.",
+ "inputs": [
+  "merge_main",
+  "merge_annex_data",
+  "merge_annex_glossary"
+ ],
+ "checks": [
+  {
+   "type": "status",
+   "expected": [
+    "done"
+   ]
+  },
+  {
+   "type": "heading",
+   "text": "Appendix A: Data",
+   "level": 1
+  },
+  {
+   "type": "heading",
+   "text": "Appendix B: Glossary",
+   "level": 1
+  },
+  {
+   "type": "page_break_before",
+   "text": "Appendix A: Data"
+  },
+  {
+   "type": "page_break_before",
+   "text": "Appendix B: Glossary"
+  },
+  {
+   "type": "order",
+   "first": "Conclusion text",
+   "second": "Appendix A: Data"
+  },
+  {
+   "type": "order",
+   "first": "Source: driver reports",
+   "second": "Appendix B: Glossary"
+  },
+  {
+   "type": "order",
+   "first": "Appendix B: Glossary",
+   "second": "SLA: service level agreement."
+  },
+  {
+   "type": "table_count",
+   "n": 1
+  }
+ ]
+}
