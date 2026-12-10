@@ -260,6 +260,147 @@ def log_absent(ctx, text):
     return True, f"{text!r} never in sandbox output"
 
 
+# ------------------------------------------------------------------ Excel (.xlsx) checks
+def _ws(ctx, sheet=None):
+    wb = ctx["doc"]
+    return wb[sheet] if sheet else wb.active
+
+
+def _xlsx_text(wb, sheet=None):
+    names = [sheet] if sheet else wb.sheetnames
+    parts = []
+    for n in names:
+        if n not in wb.sheetnames:
+            continue
+        for row in wb[n].iter_rows(values_only=True):
+            for v in row:
+                if v is not None:
+                    parts.append(str(v))
+    return "\n".join(parts)
+
+
+def xlsx_sheet_count(ctx, min=1, max=100):
+    got = len(ctx["doc"].sheetnames)
+    return min <= got <= max, f"{got} sheets ({ctx['doc'].sheetnames}) in [{min}, {max}]"
+
+
+def xlsx_sheet_names(ctx, names):
+    got = ctx["doc"].sheetnames
+    missing = [n for n in names if n not in got]
+    return not missing, f"sheets={got} missing={missing}"
+
+
+def xlsx_text_present(ctx, text, sheet=None, ignore_case=False):
+    hay = _xlsx_text(ctx["doc"], sheet)
+    ok = text.lower() in hay.lower() if ignore_case else text in hay
+    return ok, f"{text!r} in {sheet or 'all sheets'}"
+
+
+def xlsx_text_absent(ctx, text, sheet=None):
+    return text not in _xlsx_text(ctx["doc"], sheet), f"{text!r} not in {sheet or 'all sheets'}"
+
+
+def xlsx_cell(ctx, cell, value=None, contains=None, sheet=None):
+    ws = _ws(ctx, sheet)
+    got = ws[cell].value
+    if value is not None:
+        ok = got == value or (isinstance(got, (int, float)) and isinstance(value, (int, float)) and abs(got - value) < 1e-6)
+        return ok, f"{ws.title}!{cell}={got!r} == {value!r}"
+    if contains is not None:
+        ok = got is not None and str(contains).lower() in str(got).lower()
+        return ok, f"{ws.title}!{cell}={got!r} contains {contains!r}"
+    return got is not None, f"{ws.title}!{cell}={got!r} non-empty"
+
+
+def xlsx_formula(ctx, pattern, cell=None, sheet=None, min=1):
+    wb = ctx["doc"]
+    if cell:
+        ws = _ws(ctx, sheet)
+        v = ws[cell].value
+        ok = isinstance(v, str) and v.startswith("=") and re.search(pattern, v, re.I) is not None
+        return ok, f"{ws.title}!{cell}={v!r} matches /{pattern}/"
+    names = [sheet] if sheet else wb.sheetnames
+    hits = []
+    for n in names:
+        if n not in wb.sheetnames:
+            continue
+        for row in wb[n].iter_rows(values_only=True):
+            for v in row:
+                if isinstance(v, str) and v.startswith("=") and re.search(pattern, v, re.I):
+                    hits.append(v)
+    return len(hits) >= min, f"{len(hits)} formulas matching /{pattern}/ (>= {min})"
+
+
+def xlsx_min_rows(ctx, n, sheet=None):
+    ws = _ws(ctx, sheet)
+    got = sum(1 for row in ws.iter_rows(values_only=True) if any(v is not None for v in row))
+    return got >= n, f"{ws.title} has {got} non-empty rows (>= {n})"
+
+
+def xlsx_min_cols(ctx, n, sheet=None):
+    ws = _ws(ctx, sheet)
+    got = ws.max_column or 0
+    return got >= n, f"{ws.title} has {got} cols (>= {n})"
+
+
+def xlsx_has_chart(ctx, min=1, sheet=None):
+    wb = ctx["doc"]
+    names = [sheet] if sheet else wb.sheetnames
+    got = sum(len(wb[n]._charts) for n in names if n in wb.sheetnames)
+    return got >= min, f"{got} chart(s) (>= {min})"
+
+
+def xlsx_has_table(ctx, min=1, sheet=None):
+    wb = ctx["doc"]
+    names = [sheet] if sheet else wb.sheetnames
+    got = sum(len(wb[n].tables) for n in names if n in wb.sheetnames)
+    return got >= min, f"{got} table(s) (>= {min})"
+
+
+def xlsx_header_styled(ctx, row=1, sheet=None):
+    ws = _ws(ctx, sheet)
+    cells = [ws.cell(row=row, column=c) for c in range(1, (ws.max_column or 0) + 1) if ws.cell(row=row, column=c).value is not None]
+    ok = bool(cells) and all(bool(c.font and c.font.bold) for c in cells) and any(
+        bool(c.fill and c.fill.fill_type) for c in cells)
+    return ok, f"{ws.title} row {row}: {len(cells)} header cells styled={ok}"
+
+
+def xlsx_freeze_panes(ctx, sheet=None):
+    ws = _ws(ctx, sheet)
+    return bool(ws.freeze_panes), f"{ws.title} freeze_panes={ws.freeze_panes!r}"
+
+
+def xlsx_auto_filter(ctx, sheet=None):
+    ws = _ws(ctx, sheet)
+    ref = ws.auto_filter.ref if ws.auto_filter else None
+    return bool(ref), f"{ws.title} auto_filter={ref!r}"
+
+
+def xlsx_conditional_format(ctx, min=1, sheet=None):
+    wb = ctx["doc"]
+    names = [sheet] if sheet else wb.sheetnames
+    got = sum(len(wb[n].conditional_formatting) for n in names if n in wb.sheetnames)
+    return got >= min, f"{got} conditional formatting rule(s) (>= {min})"
+
+
+def xlsx_number_format(ctx, pattern, cell=None, sheet=None):
+    ws = _ws(ctx, sheet)
+    if cell:
+        nf = ws[cell].number_format or ""
+        return re.search(pattern, nf) is not None, f"{ws.title}!{cell} format={nf!r} matches /{pattern}/"
+    hits = [c.number_format for row in ws.iter_rows() for c in row
+            if c.number_format and re.search(pattern, c.number_format)]
+    return bool(hits), f"{len(hits)} cells matching number format /{pattern}/"
+
+
+def xlsx_comments(ctx, min=1, contains=None, sheet=None):
+    wb = ctx["doc"]
+    names = [sheet] if sheet else wb.sheetnames
+    cs = [c.comment.text for n in names if n in wb.sheetnames for row in wb[n].iter_rows() for c in row if c.comment]
+    ok = len(cs) >= min and (contains is None or any(contains.lower() in t.lower() for t in cs))
+    return ok, f"{len(cs)} comments (>= {min}) contains={contains!r}"
+
+
 CHECKS = {k: v for k, v in globals().items() if callable(v) and not k.startswith("_")
           and k not in ("Table", "qn")}
 NEEDS_DOC = set(CHECKS) - {"status", "log_absent"}

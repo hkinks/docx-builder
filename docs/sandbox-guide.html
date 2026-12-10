@@ -1,0 +1,2853 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Linux Sandboxing Deep Dive — sandbox_run.py Interactive Guide</title>
+<style>
+  :root {
+    --bg: #0b0f19;
+    --bg-elev: #111827;
+    --bg-card: #151e30;
+    --bg-code: #0d1321;
+    --bg-hover: #1d2840;
+    --border: #25324c;
+    --border-strong: #374b73;
+    --text: #e6edf7;
+    --text-muted: #9aa8c2;
+    --text-dim: #6f7f9e;
+    --accent: #60a5fa;
+    --accent-soft: rgba(96, 165, 250, 0.14);
+    --accent-2: #a78bfa;
+    --accent-2-soft: rgba(167, 139, 250, 0.14);
+    --green: #34d399;
+    --green-soft: rgba(52, 211, 153, 0.14);
+    --red: #f87171;
+    --red-soft: rgba(248, 113, 113, 0.14);
+    --amber: #fbbf24;
+    --amber-soft: rgba(251, 191, 36, 0.14);
+    --cyan: #22d3ee;
+    --cyan-soft: rgba(34, 211, 238, 0.14);
+    --shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    --radius: 12px;
+    --radius-sm: 8px;
+    --sidebar-w: 276px;
+    --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  [data-theme="light"] {
+    --bg: #f6f8fc;
+    --bg-elev: #ffffff;
+    --bg-card: #ffffff;
+    --bg-code: #f1f5fb;
+    --bg-hover: #eaf0fa;
+    --border: #dce4f2;
+    --border-strong: #b9c8e3;
+    --text: #0f172a;
+    --text-muted: #475569;
+    --text-dim: #64748b;
+    --accent: #2563eb;
+    --accent-soft: rgba(37, 99, 235, 0.10);
+    --accent-2: #7c3aed;
+    --accent-2-soft: rgba(124, 58, 237, 0.10);
+    --green: #059669;
+    --green-soft: rgba(5, 150, 105, 0.11);
+    --red: #dc2626;
+    --red-soft: rgba(220, 38, 38, 0.10);
+    --amber: #d97706;
+    --amber-soft: rgba(217, 119, 6, 0.12);
+    --cyan: #0891b2;
+    --cyan-soft: rgba(8, 145, 178, 0.11);
+    --shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
+  }
+
+  * { box-sizing: border-box; }
+
+  html {
+    scroll-behavior: smooth;
+    font-size: 16px;
+  }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Layout */
+  .layout {
+    display: grid;
+    grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+    min-height: 100vh;
+  }
+
+  /* Sidebar */
+  .sidebar {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    overflow-y: auto;
+    background: var(--bg-elev);
+    border-right: 1px solid var(--border);
+    padding: 24px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    z-index: 30;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .brand-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    display: grid;
+    place-items: center;
+    color: #fff;
+    font-weight: 800;
+    font-family: var(--font-mono);
+    font-size: 0.95rem;
+    flex-shrink: 0;
+  }
+
+  .brand-title {
+    font-weight: 700;
+    font-size: 0.98rem;
+    line-height: 1.2;
+  }
+
+  .brand-sub {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+  }
+
+  .nav-group-label {
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--text-dim);
+    margin: 4px 10px 6px;
+  }
+
+  .nav-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .nav-link {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    text-decoration: none;
+    color: var(--text-muted);
+    font-size: 0.87rem;
+    font-weight: 500;
+    transition: background 0.15s, color 0.15s;
+  }
+
+  .nav-link:hover {
+    background: var(--bg-hover);
+    color: var(--text);
+  }
+
+  .nav-link.active {
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  .nav-num {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: var(--bg-code);
+    border: 1px solid var(--border);
+    display: grid;
+    place-items: center;
+    font-family: var(--font-mono);
+    font-size: 0.73rem;
+    flex-shrink: 0;
+  }
+
+  .nav-link.active .nav-num {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
+
+  .sidebar-footer {
+    margin-top: auto;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .meta-box {
+    background: var(--bg-code);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 10px 12px;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    line-height: 1.5;
+  }
+
+  .theme-btn {
+    width: 100%;
+    padding: 9px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 0.84rem;
+    font-weight: 600;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    transition: border-color 0.15s, background 0.15s;
+  }
+
+  .theme-btn:hover {
+    border-color: var(--accent);
+    background: var(--bg-hover);
+  }
+
+  /* Mobile bar */
+  .mobile-bar {
+    display: none;
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: var(--bg-elev);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 16px;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .mobile-btn {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  /* Main content */
+  .main {
+    max-width: 1080px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 36px 40px 96px;
+  }
+
+  /* Hero */
+  .hero {
+    background: linear-gradient(135deg, var(--bg-card) 0%, var(--bg-elev) 100%);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 34px 36px;
+    box-shadow: var(--shadow);
+    margin-bottom: 40px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .hero::after {
+    content: "";
+    position: absolute;
+    top: -60px;
+    right: -60px;
+    width: 240px;
+    height: 240px;
+    background: radial-gradient(circle, var(--accent-soft) 0%, transparent 70%);
+    pointer-events: none;
+  }
+
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 11px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    font-weight: 700;
+    margin-bottom: 14px;
+  }
+
+  h1 {
+    margin: 0 0 12px;
+    font-size: 2.15rem;
+    line-height: 1.18;
+    letter-spacing: -0.025em;
+  }
+
+  .hero p {
+    margin: 0 0 22px;
+    color: var(--text-muted);
+    max-width: 72ch;
+    font-size: 1.02rem;
+  }
+
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .stat-card {
+    background: var(--bg-code);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+  }
+
+  .stat-val {
+    font-family: var(--font-mono);
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .stat-lbl {
+    font-size: 0.77rem;
+    color: var(--text-muted);
+    margin-top: 2px;
+  }
+
+  /* Sections */
+  section.chapter {
+    margin-bottom: 58px;
+    scroll-margin-top: 24px;
+  }
+
+  .chapter-header {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    margin-bottom: 16px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .chapter-tag {
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    font-weight: 700;
+    padding: 3px 9px;
+    border-radius: 6px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    flex-shrink: 0;
+  }
+
+  h2 {
+    margin: 0;
+    font-size: 1.55rem;
+    letter-spacing: -0.015em;
+  }
+
+  h3 {
+    margin: 26px 0 10px;
+    font-size: 1.12rem;
+    letter-spacing: -0.01em;
+  }
+
+  p { margin: 0 0 14px; }
+
+  ul, ol {
+    margin: 0 0 16px;
+    padding-left: 22px;
+  }
+
+  li { margin-bottom: 6px; }
+
+  code {
+    font-family: var(--font-mono);
+    font-size: 0.86em;
+    background: var(--bg-code);
+    border: 1px solid var(--border);
+    padding: 1px 6px;
+    border-radius: 5px;
+    color: var(--cyan);
+  }
+
+  pre {
+    background: var(--bg-code);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 16px 18px;
+    overflow-x: auto;
+    font-family: var(--font-mono);
+    font-size: 0.83rem;
+    line-height: 1.55;
+    margin: 14px 0 18px;
+  }
+
+  pre code {
+    background: transparent;
+    border: none;
+    padding: 0;
+    color: var(--text);
+  }
+
+  .kw { color: var(--accent-2); font-weight: 600; }
+  .fn { color: var(--accent); }
+  .str { color: var(--green); }
+  .num { color: var(--amber); }
+  .cm { color: var(--text-dim); font-style: italic; }
+
+  /* Cards & Callouts */
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 20px 22px;
+    margin: 16px 0;
+  }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    margin: 16px 0;
+  }
+
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+    margin: 16px 0;
+  }
+
+  .callout {
+    border-radius: var(--radius-sm);
+    padding: 14px 16px;
+    margin: 16px 0;
+    border-left: 4px solid var(--accent);
+    background: var(--accent-soft);
+    font-size: 0.94rem;
+  }
+
+  .callout.warn {
+    border-left-color: var(--amber);
+    background: var(--amber-soft);
+  }
+
+  .callout.danger {
+    border-left-color: var(--red);
+    background: var(--red-soft);
+  }
+
+  .callout.good {
+    border-left-color: var(--green);
+    background: var(--green-soft);
+  }
+
+  .callout-title {
+    font-weight: 700;
+    margin-bottom: 4px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  /* Badges */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-family: var(--font-mono);
+    font-size: 0.73rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+  }
+
+  .badge-allow { background: var(--green-soft); color: var(--green); border: 1px solid rgba(52, 211, 153, 0.35); }
+  .badge-deny  { background: var(--red-soft); color: var(--red); border: 1px solid rgba(248, 113, 113, 0.35); }
+  .badge-errno { background: var(--amber-soft); color: var(--amber); border: 1px solid rgba(251, 191, 36, 0.35); }
+  .badge-kill  { background: #7f1d1d; color: #fecaca; border: 1px solid #ef4444; }
+  .badge-info  { background: var(--accent-soft); color: var(--accent); border: 1px solid rgba(96, 165, 250, 0.35); }
+  .badge-purple{ background: var(--accent-2-soft); color: var(--accent-2); border: 1px solid rgba(167, 139, 250, 0.35); }
+
+  /* Tables */
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    margin: 16px 0;
+    background: var(--bg-card);
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.88rem;
+  }
+
+  th, td {
+    text-align: left;
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+
+  th {
+    background: var(--bg-code);
+    font-size: 0.77rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    font-weight: 700;
+  }
+
+  tr:last-child td { border-bottom: none; }
+
+  /* SVG Diagram Containers */
+  .diagram-box {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px;
+    margin: 18px 0;
+    overflow-x: auto;
+  }
+
+  .diagram-caption {
+    font-size: 0.82rem;
+    color: var(--text-muted);
+    margin-top: 10px;
+    text-align: center;
+  }
+
+  svg.diagram {
+    display: block;
+    margin: 0 auto;
+    max-width: 100%;
+    height: auto;
+  }
+
+  /* Interactive Widgets */
+  .widget {
+    background: var(--bg-card);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    padding: 20px 22px;
+    margin: 20px 0;
+    box-shadow: var(--shadow);
+  }
+
+  .widget-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 14px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .widget-title {
+    font-weight: 700;
+    font-size: 1.02rem;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .btn {
+    background: var(--bg-code);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 7px 12px;
+    border-radius: var(--radius-sm);
+    font-family: var(--font-sans);
+    font-size: 0.83rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.14s;
+  }
+
+  .btn:hover {
+    border-color: var(--accent);
+    background: var(--bg-hover);
+  }
+
+  .btn.active, .btn.primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+
+  .btn.primary:hover {
+    filter: brightness(1.08);
+  }
+
+  .btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .btn-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+
+  /* Stage 2 Stepper */
+  .stage-steps {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+
+  .stage-step-btn {
+    background: var(--bg-code);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 8px;
+    color: var(--text-muted);
+    cursor: pointer;
+    text-align: left;
+    transition: all 0.15s;
+  }
+
+  .stage-step-btn:hover { border-color: var(--accent); color: var(--text); }
+
+  .stage-step-btn.active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--text);
+  }
+
+  .stage-step-btn .step-n {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: var(--accent);
+    font-weight: 700;
+  }
+
+  .stage-step-btn .step-name {
+    font-size: 0.8rem;
+    font-weight: 600;
+    margin-top: 2px;
+  }
+
+  /* Rlimit Clamper */
+  .slider-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    margin-bottom: 14px;
+  }
+
+  .slider-row label {
+    display: block;
+    font-size: 0.84rem;
+    font-weight: 600;
+    margin-bottom: 6px;
+  }
+
+  input[type="range"] {
+    width: 100%;
+    accent-color: var(--accent);
+  }
+
+  /* BPF Simulator */
+  .bpf-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin-bottom: 16px;
+  }
+
+  .bpf-chip {
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-code);
+    color: var(--text);
+    cursor: pointer;
+    transition: all 0.14s;
+  }
+
+  .bpf-chip:hover { border-color: var(--accent); background: var(--bg-hover); }
+
+  .bpf-chip.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+    font-weight: 700;
+  }
+
+  .bpf-grid {
+    display: grid;
+    grid-template-columns: 1.15fr 0.85fr;
+    gap: 16px;
+    align-items: start;
+  }
+
+  .bpf-trace {
+    background: var(--bg-code);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    max-height: 360px;
+    overflow-y: auto;
+    font-family: var(--font-mono);
+    font-size: 0.79rem;
+  }
+
+  .bpf-row {
+    display: grid;
+    grid-template-columns: 44px 1fr 90px;
+    gap: 8px;
+    padding: 7px 11px;
+    border-bottom: 1px solid var(--border);
+    align-items: center;
+    opacity: 0.55;
+    transition: background 0.15s, opacity 0.15s;
+  }
+
+  .bpf-row:last-child { border-bottom: none; }
+  .bpf-row.visited { opacity: 0.92; }
+  .bpf-row.current {
+    opacity: 1;
+    background: var(--accent-soft);
+    border-left: 3px solid var(--accent);
+  }
+
+  .bpf-row.verdict-allow { background: var(--green-soft); border-left: 3px solid var(--green); opacity: 1; }
+  .bpf-row.verdict-errno { background: var(--amber-soft); border-left: 3px solid var(--amber); opacity: 1; }
+  .bpf-row.verdict-kill  { background: var(--red-soft); border-left: 3px solid var(--red); opacity: 1; }
+
+  .bpf-pc { color: var(--text-dim); }
+  .bpf-op { color: var(--text); }
+  .bpf-res { text-align: right; font-weight: 700; font-size: 0.74rem; }
+
+  .vm-panel {
+    background: var(--bg-code);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .vm-kv {
+    display: grid;
+    grid-template-columns: 110px 1fr;
+    gap: 6px;
+    font-family: var(--font-mono);
+    font-size: 0.81rem;
+  }
+
+  .vm-k { color: var(--text-dim); }
+  .vm-v { color: var(--text); font-weight: 600; word-break: break-all; }
+
+  /* Landlock Bitmask Grid */
+  .bitmask-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    margin: 12px 0;
+  }
+
+  .bit-cell {
+    background: var(--bg-code);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    transition: all 0.15s;
+  }
+
+  .bit-cell.on {
+    border-color: var(--green);
+    background: var(--green-soft);
+  }
+
+  .bit-cell.off {
+    opacity: 0.55;
+  }
+
+  .bit-cell .b-idx { color: var(--text-dim); font-size: 0.7rem; }
+  .bit-cell .b-name { font-weight: 700; color: var(--text); margin-top: 2px; }
+  .bit-cell .b-abi { font-size: 0.68rem; color: var(--text-muted); margin-top: 2px; }
+
+  /* Landlock Path Tester */
+  .path-grid {
+    display: grid;
+    grid-template-columns: 1fr 1.15fr;
+    gap: 16px;
+  }
+
+  .path-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .path-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-code);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    cursor: pointer;
+    text-align: left;
+    transition: all 0.14s;
+  }
+
+  .path-item:hover { border-color: var(--accent); background: var(--bg-hover); }
+  .path-item.active { border-color: var(--accent); background: var(--accent-soft); }
+
+  .path-detail {
+    background: var(--bg-code);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 18px;
+  }
+
+  /* Matrix */
+  .matrix-cell-hit {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 6px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    font-family: var(--font-mono);
+  }
+
+  .hit-primary { background: var(--red-soft); color: var(--red); border: 1px solid rgba(248,113,113,0.4); }
+  .hit-secondary { background: var(--accent-soft); color: var(--accent); border: 1px solid rgba(96,165,250,0.35); }
+  .hit-ok { background: var(--green-soft); color: var(--green); border: 1px solid rgba(52,211,153,0.4); }
+
+  /* Quiz */
+  .quiz-card {
+    background: var(--bg-code);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 18px;
+    margin-bottom: 14px;
+  }
+
+  .quiz-q {
+    font-weight: 700;
+    margin-bottom: 10px;
+    font-size: 0.96rem;
+  }
+
+  .quiz-opts {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .quiz-opt {
+    text-align: left;
+    padding: 9px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 0.88rem;
+    cursor: pointer;
+    transition: all 0.14s;
+  }
+
+  .quiz-opt:hover:not(:disabled) { border-color: var(--accent); background: var(--bg-hover); }
+  .quiz-opt.correct { background: var(--green-soft); border-color: var(--green); color: var(--text); font-weight: 600; }
+  .quiz-opt.wrong   { background: var(--red-soft); border-color: var(--red); color: var(--text); }
+
+  .quiz-exp {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    font-size: 0.86rem;
+    background: var(--bg-elev);
+    border-left: 3px solid var(--accent);
+    display: none;
+  }
+
+  .quiz-exp.show { display: block; }
+
+  /* Responsive */
+  @media (max-width: 980px) {
+    .layout { grid-template-columns: 1fr; }
+    .mobile-bar { display: flex; }
+    .sidebar {
+      position: fixed;
+      left: 0;
+      top: 53px;
+      height: calc(100vh - 53px);
+      transform: translateX(-105%);
+      transition: transform 0.2s ease;
+      box-shadow: var(--shadow);
+    }
+    .sidebar.open { transform: translateX(0); }
+    .main { padding: 24px 18px 72px; }
+    .stats-grid { grid-template-columns: repeat(2, 1fr); }
+    .grid-2, .grid-3, .bpf-grid, .path-grid, .slider-row { grid-template-columns: 1fr; }
+    .stage-steps { grid-template-columns: repeat(3, 1fr); }
+    .bitmask-grid { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+</head>
+<body>
+
+<div class="mobile-bar">
+  <div style="font-weight:700;font-family:var(--font-mono);font-size:0.9rem;">sandbox_run.py Guide</div>
+  <div style="display:flex;gap:8px;">
+    <button class="mobile-btn" id="mobileThemeBtn" type="button">Theme</button>
+    <button class="mobile-btn" id="mobileMenuBtn" type="button">Sections</button>
+  </div>
+</div>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="brand-icon">SBX</div>
+      <div>
+        <div class="brand-title">Linux Sandboxing</div>
+        <div class="brand-sub">sandbox_run.py · 285 LoC</div>
+      </div>
+    </div>
+
+    <div>
+      <div class="nav-group-label">Chapters</div>
+      <ul class="nav-list" id="navList">
+        <li><a class="nav-link active" href="#sec-arch"><span class="nav-num">1</span>Big Picture &amp; Stage-2</a></li>
+        <li><a class="nav-link" href="#sec-rlimits"><span class="nav-num">2</span>Resource Limits (rlimits)</a></li>
+        <li><a class="nav-link" href="#sec-killpg"><span class="nav-num">3</span>Timeout &amp; killpg(SIGKILL)</a></li>
+        <li><a class="nav-link" href="#sec-seccomp"><span class="nav-num">4</span>seccomp-bpf Syscall Filter</a></li>
+        <li><a class="nav-link" href="#sec-landlock"><span class="nav-num">5</span>Landlock LSM</a></li>
+        <li><a class="nav-link" href="#sec-matrix"><span class="nav-num">6</span>Defense Matrix &amp; Quiz</a></li>
+      </ul>
+    </div>
+
+    <div>
+      <div class="nav-group-label">Interactive Labs</div>
+      <ul class="nav-list">
+        <li><a class="nav-link" href="#lab-stage2"><span class="nav-num">⚡</span>Stage-2 Order Explorer</a></li>
+        <li><a class="nav-link" href="#lab-rlimit"><span class="nav-num">⚡</span>rlimit Clamp Simulator</a></li>
+        <li><a class="nav-link" href="#lab-bpf"><span class="nav-num">⚡</span>BPF Syscall Tracer</a></li>
+        <li><a class="nav-link" href="#lab-landlock"><span class="nav-num">⚡</span>Landlock Path Tester</a></li>
+        <li><a class="nav-link" href="#lab-quiz"><span class="nav-num">⚡</span>6-Question Self-Check</a></li>
+      </ul>
+    </div>
+
+    <div class="sidebar-footer">
+      <div class="meta-box">
+        Target: Linux x86_64 / aarch64<br>
+        Deps: Python stdlib + ctypes<br>
+        Kernel: ≥ 5.13 (Landlock)<br>
+        Probes: 12/12 in test_sandbox.py
+      </div>
+      <button class="theme-btn" id="themeBtn" type="button">
+        <span id="themeIcon">☀️</span> <span id="themeLabel">Switch to Light Mode</span>
+      </button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="hero">
+      <div class="eyebrow">INTERACTIVE SYSTEMS HANDBOOK · SANDBOX_RUN.PY</div>
+      <h1>Confining Untrusted Python in Linux Without Root, VMs, or User Namespaces</h1>
+      <p>
+        Every mechanism in <code>sandbox_run.py</code> explained down to the exact syscall numbers, struct byte offsets,
+        BPF opcodes, and Landlock bitmasks—with interactive tracers and simulators faithful to the real 285-line implementation.
+      </p>
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-val">6 Layers</div>
+          <div class="stat-lbl">Env · rlimits · Landlock · seccomp · killpg · Validator</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val">41 Syscalls</div>
+          <div class="stat-lbl">Explicitly filtered in hand-assembled cBPF</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val">ABI 1 → 7</div>
+          <div class="stat-lbl">Adaptive Landlock FS, TCP &amp; signal scoping</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-val">0 Privs</div>
+          <div class="stat-lbl">Works with --cap-drop ALL &amp; no-new-privileges</div>
+        </div>
+      </div>
+    </header>
+
+    <!-- ================================================================ SECTION 1 -->
+    <section class="chapter" id="sec-arch">
+      <div class="chapter-header">
+        <span class="chapter-tag">SECTION 01</span>
+        <h2>Big Picture &amp; Stage-2 Architecture</h2>
+      </div>
+
+      <p>
+        In <code>docx-builder</code>, an LLM writes Python scripts that manipulate Word documents. That generated code must be
+        treated as <strong>fully untrusted</strong> (e.g., compromised via prompt injection inside an uploaded <code>.docx</code>).
+        Yet the parent server (<code>agent_server.py</code>) must retain outbound HTTPS access to talk to the LLM API and read
+        its own credentials.
+      </p>
+
+      <p>
+        The solution in <code>sandbox_run.py</code> is a <strong>two-stage process architecture</strong>: the parent stays unrestricted,
+        while every job runs inside a fresh child process that enters an <strong>irreversible, kernel-enforced jail</strong> in
+        <code>stage2()</code> <em>before</em> calling <code>os.execve()</code> to launch the untrusted script.
+      </p>
+
+      <div class="diagram-box">
+        <svg class="diagram" viewBox="0 0 920 310" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Stage-2 Fork and Exec Sandbox Lifecycle">
+          <defs>
+            <marker id="arr1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"/>
+            </marker>
+            <marker id="arrRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#f87171"/>
+            </marker>
+            <marker id="arrGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+            </marker>
+          </defs>
+
+          <!-- Parent lane -->
+          <rect x="14" y="16" width="892" height="86" rx="12" fill="rgba(96,165,250,0.08)" stroke="#374b73" stroke-width="1.5"/>
+          <text x="28" y="38" fill="#60a5fa" font-family="monospace" font-size="12" font-weight="700">PARENT PROCESS (agent_server.py / sandbox_run.run) — Retains network &amp; API secrets</text>
+
+          <rect x="28" y="50" width="210" height="40" rx="8" fill="#151e30" stroke="#60a5fa" stroke-width="1.3"/>
+          <text x="133" y="68" fill="#e6edf7" font-family="sans-serif" font-size="12" font-weight="700" text-anchor="middle">1. Prepare tmp/job.py</text>
+          <text x="133" y="83" fill="#9aa8c2" font-family="monospace" font-size="10" text-anchor="middle">chown uid 65534 if root</text>
+
+          <rect x="275" y="50" width="220" height="40" rx="8" fill="#151e30" stroke="#60a5fa" stroke-width="1.3"/>
+          <text x="385" y="68" fill="#e6edf7" font-family="sans-serif" font-size="12" font-weight="700" text-anchor="middle">2. Popen(--_stage2, cfg)</text>
+          <text x="385" y="83" fill="#9aa8c2" font-family="monospace" font-size="10" text-anchor="middle">start_new_session=True, -I -B</text>
+
+          <rect x="530" y="50" width="165" height="40" rx="8" fill="#151e30" stroke="#f87171" stroke-width="1.3"/>
+          <text x="612" y="68" fill="#e6edf7" font-family="sans-serif" font-size="12" font-weight="700" text-anchor="middle">5. wait() + killpg()</text>
+          <text x="612" y="83" fill="#f87171" font-family="monospace" font-size="10" text-anchor="middle">SIGKILL whole PGID</text>
+
+          <rect x="725" y="50" width="166" height="40" rx="8" fill="#151e30" stroke="#34d399" stroke-width="1.3"/>
+          <text x="808" y="68" fill="#e6edf7" font-family="sans-serif" font-size="12" font-weight="700" text-anchor="middle">6. check_outputs()</text>
+          <text x="808" y="83" fill="#34d399" font-family="monospace" font-size="10" text-anchor="middle">lstat + validate_docx</text>
+
+          <line x1="238" y1="70" x2="273" y2="70" stroke="#60a5fa" stroke-width="1.6" marker-end="url(#arr1)"/>
+          <line x1="495" y1="70" x2="528" y2="70" stroke="#60a5fa" stroke-width="1.6" marker-end="url(#arr1)"/>
+          <line x1="695" y1="70" x2="723" y2="70" stroke="#34d399" stroke-width="1.6" marker-end="url(#arrGreen)"/>
+
+          <!-- Child lane -->
+          <rect x="14" y="136" width="892" height="158" rx="12" fill="rgba(167,139,250,0.07)" stroke="#4c3f7a" stroke-width="1.5"/>
+          <text x="28" y="158" fill="#a78bfa" font-family="monospace" font-size="12" font-weight="700">CHILD PROCESS (New Session: SID = PGID = proc.pid) — Irreversible Kernel Lockdown</text>
+
+          <!-- Vertical fork arrow -->
+          <path d="M 385 90 L 385 122 L 104 122 L 104 172" fill="none" stroke="#60a5fa" stroke-width="1.8" marker-end="url(#arr1)"/>
+          <text x="245" y="116" fill="#60a5fa" font-family="monospace" font-size="10.5" text-anchor="middle">fork() + setsid() + execve(sandbox_run.py --_stage2)</text>
+
+          <!-- Stage 2 sequence box -->
+          <rect x="28" y="174" width="445" height="106" rx="10" fill="#0d1321" stroke="#a78bfa" stroke-width="1.5"/>
+          <text x="42" y="194" fill="#a78bfa" font-family="monospace" font-size="11" font-weight="700">3. stage2(cfg) — Lockdown Sequence (sandbox_run.py:118-140)</text>
+
+          <rect x="42" y="204" width="82" height="32" rx="6" fill="#151e30" stroke="#374b73"/>
+          <text x="83" y="224" fill="#e6edf7" font-family="monospace" font-size="10" text-anchor="middle">setrlimit</text>
+
+          <rect x="132" y="204" width="82" height="32" rx="6" fill="#151e30" stroke="#374b73"/>
+          <text x="173" y="224" fill="#e6edf7" font-family="monospace" font-size="10" text-anchor="middle">uid 65534</text>
+
+          <rect x="222" y="204" width="76" height="32" rx="6" fill="#151e30" stroke="#fbbf24"/>
+          <text x="260" y="224" fill="#fbbf24" font-family="monospace" font-size="10" font-weight="700" text-anchor="middle">NNP=1</text>
+
+          <rect x="306" y="204" width="74" height="32" rx="6" fill="#151e30" stroke="#34d399"/>
+          <text x="343" y="224" fill="#34d399" font-family="monospace" font-size="10" font-weight="700" text-anchor="middle">Landlock</text>
+
+          <rect x="388" y="204" width="74" height="32" rx="6" fill="#151e30" stroke="#f87171"/>
+          <text x="425" y="224" fill="#f87171" font-family="monospace" font-size="10" font-weight="700" text-anchor="middle">seccomp</text>
+
+          <text x="250" y="258" fill="#9aa8c2" font-family="sans-serif" font-size="10.5" text-anchor="middle">Any setup exception → os._exit(125) (never runs untrusted code)</text>
+
+          <!-- Irreversible wall -->
+          <line x1="510" y1="168" x2="510" y2="284" stroke="#fbbf24" stroke-width="2.5" stroke-dasharray="6,4"/>
+          <text x="510" y="164" fill="#fbbf24" font-family="monospace" font-size="10" font-weight="700" text-anchor="middle">os.execve()</text>
+
+          <line x1="473" y1="220" x2="546" y2="220" stroke="#a78bfa" stroke-width="1.8" marker-end="url(#arr1)"/>
+
+          <!-- Untrusted job box -->
+          <rect x="548" y="174" width="342" height="106" rx="10" fill="#151e30" stroke="#f87171" stroke-width="1.5"/>
+          <text x="719" y="196" fill="#f87171" font-family="monospace" font-size="11.5" font-weight="700" text-anchor="middle">4. Untrusted Job: python -I -B job.py</text>
+          <text x="719" y="216" fill="#e6edf7" font-family="sans-serif" font-size="11" text-anchor="middle">Clean env (6 vars only) · stdin = /dev/null</text>
+          <text x="719" y="234" fill="#9aa8c2" font-family="sans-serif" font-size="11" text-anchor="middle">Inherits ALL restrictions across fork() &amp; execve()</text>
+          <text x="719" y="253" fill="#34d399" font-family="monospace" font-size="10.5" text-anchor="middle">Read: in_dir, python, libs · Write: out_dir, tmp</text>
+          <text x="719" y="270" fill="#f87171" font-family="monospace" font-size="10.5" text-anchor="middle">No sockets · No /etc · No /proc · No setsid</text>
+
+          <!-- Killpg downward arrow -->
+          <path d="M 612 90 L 612 172" fill="none" stroke="#f87171" stroke-width="1.6" stroke-dasharray="4,3" marker-end="url(#arrRed)"/>
+        </svg>
+        <div class="diagram-caption">Figure 1: Complete parent/child isolation boundary. Because kernel sandboxes are irreversible, stage-2 runs strictly inside the child before <code>os.execve()</code> replaces the process image with the untrusted script.</div>
+      </div>
+
+      <h3>Key Architectural Pillars</h3>
+      <div class="grid-2">
+        <div class="card">
+          <h4 style="margin:0 0 8px;color:var(--accent);">Irreversible &amp; Inherited Across fork/execve</h4>
+          <p style="margin:0;font-size:0.92rem;">
+            Every kernel mechanism installed in <code>stage2()</code>—hard <code>rlimits</code>, UID drop,
+            <code>PR_SET_NO_NEW_PRIVS</code>, Landlock domain, and <code>seccomp-bpf</code> filter—lives on the kernel's
+            <code>task_struct</code> / credentials. Once set, <strong>no userspace call can remove or weaken them</strong>, and
+            every child spawned via <code>fork()</code>, <code>clone()</code>, or <code>execve()</code> inherits the exact same jail.
+          </p>
+        </div>
+        <div class="card">
+          <h4 style="margin:0 0 8px;color:var(--amber);">PR_SET_NO_NEW_PRIVS (prctl 38)</h4>
+          <p style="margin:0;font-size:0.92rem;">
+            <code>libc.prctl(38, 1, 0, 0, 0)</code> sets a permanent one-way bit on the process: future <code>execve()</code> calls
+            can <strong>never</strong> grant elevated privileges (ignoring setuid/setgid bits and file capabilities). Why does the Linux
+            kernel require this before unprivileged Landlock and seccomp? To prevent a classic attack where an unprivileged caller installs
+            a custom filter that makes a setuid-root binary fail in a security-critical check (e.g., failing <code>setuid()</code> drop).
+          </p>
+        </div>
+        <div class="card">
+          <h4 style="margin:0 0 8px;color:var(--green);">Clean Env + <code>python -I -B</code></h4>
+          <p style="margin:0;font-size:0.92rem;">
+            The parent passes only <code>{"LANG": "C.UTF-8"}</code> to stage-2 and 6 allow-listed variables to the job:
+            <code>PATH</code>, <code>HOME</code> (private <code>tmp</code>), <code>TMPDIR</code>, <code>LANG</code>,
+            <code>INPUT_DIR</code>, and <code>OUTPUT_DIR</code>. Passing <code>-I</code> (isolated mode) implies <code>-E</code>
+            (ignore <code>PYTHON*</code> env vars) and <code>-s</code> (no user site-packages), and omits CWD from <code>sys.path</code>.
+            <code>-B</code> suppresses <code>.pyc</code> writes to read-only library trees or <code>out_dir</code>.
+          </p>
+        </div>
+        <div class="card">
+          <h4 style="margin:0 0 8px;color:var(--accent-2);">Root Drop to UID 65534 (nobody)</h4>
+          <p style="margin:0;font-size:0.92rem;">
+            If the container runs as root (<code>os.geteuid() == 0</code>), the parent first <code>chown</code>s <code>tmp</code> and
+            <code>out_dir</code> to UID <code>65534</code> and sets <code>job.py</code> to <code>0644</code>. Inside <code>stage2()</code>,
+            it calls <code>os.setgroups([])</code>, <code>os.setgid(65534)</code>, <code>os.setuid(65534)</code>. Dropping supplementary
+            groups and GID <em>before</em> UID is mandatory—once UID ≠ 0, you lose <code>CAP_SETGID</code>.
+          </p>
+        </div>
+      </div>
+
+      <div class="callout good">
+        <div class="callout-title">Why This Works Inside Unprivileged Containers (No VM, No Root, No UserNS)</div>
+        Traditional container runtimes (Docker, bubblewrap, Firejail) rely on <code>CLONE_NEWUSER</code>, <code>mount()</code>, or
+        <code>CAP_SYS_ADMIN</code>—all of which are <strong>blocked</strong> in hardened Kubernetes/Docker pods running with
+        <code>--cap-drop ALL --security-opt no-new-privileges --read-only</code>. In contrast, <code>setrlimit</code>,
+        <code>prctl(PR_SET_NO_NEW_PRIVS)</code>, <code>landlock_*</code>, and <code>prctl(PR_SET_SECCOMP)</code> are
+        <strong>100% unprivileged Linux syscalls</strong> designed specifically for self-confinement inside ordinary processes.
+      </div>
+
+      <!-- Interactive Lab 1: Stage-2 Ordering Explorer -->
+      <div class="widget" id="lab-stage2">
+        <div class="widget-head">
+          <div class="widget-title">⚡ Interactive Lab: Stage-2 Lockdown Sequence Explorer</div>
+          <span class="badge badge-info">sandbox_run.py:118-140</span>
+        </div>
+        <p style="font-size:0.88rem;color:var(--text-muted);margin-bottom:12px;">
+          Click each step in <code>stage2()</code> to inspect the exact code, kernel state mutated, and why the ordering is critical.
+        </p>
+        <div class="stage-steps" id="stageSteps"></div>
+        <div class="card" id="stageDetail" style="margin:0;background:var(--bg-code);"></div>
+      </div>
+    </section>
+
+    <!-- ================================================================ SECTION 2 -->
+    <section class="chapter" id="sec-rlimits">
+      <div class="chapter-header">
+        <span class="chapter-tag">SECTION 02</span>
+        <h2>Resource Limits (<code>rlimits</code>)</h2>
+      </div>
+
+      <p>
+        POSIX resource limits (<code>setrlimit(2)</code>) enforce hard ceilings on memory, CPU time, file size, tasks, and file
+        descriptors directly inside the kernel—with zero root privileges and zero cgroup setup. Each limit has a <strong>soft</strong>
+        limit (currently enforced threshold) and a <strong>hard</strong> limit (the maximum value to which an unprivileged process may
+        raise its soft limit).
+      </p>
+
+      <pre><code><span class="kw">for</span> res, val <span class="kw">in</span> ((resource.RLIMIT_AS, lim[<span class="str">"mem"</span>]), (resource.RLIMIT_CPU, lim[<span class="str">"cpu"</span>]),
+                 (resource.RLIMIT_FSIZE, lim[<span class="str">"fsize"</span>]), (resource.RLIMIT_NPROC, lim[<span class="str">"nproc"</span>]),
+                 (resource.RLIMIT_NOFILE, lim[<span class="str">"nofile"</span>]), (resource.RLIMIT_CORE, <span class="num">0</span>)):
+    hard = resource.getrlimit(res)[<span class="num">1</span>]
+    val = val <span class="kw">if</span> hard == resource.RLIM_INFINITY <span class="kw">else</span> <span class="fn">min</span>(val, hard)
+    resource.setrlimit(res, (val, val))  <span class="cm"># lower BOTH soft and hard -&gt; irreversible!</span></code></pre>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Resource</th>
+              <th>Default</th>
+              <th>Scope</th>
+              <th>What Happens When Exceeded</th>
+              <th>Security Role</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>RLIMIT_AS</code></td>
+              <td><code>1 GiB</code><br><span style="color:var(--text-dim);font-size:0.78rem;">(512 MiB in tests)</span></td>
+              <td><span class="badge badge-info">Per-Process</span></td>
+              <td><code>mmap()</code>/<code>brk()</code> returns <code>ENOMEM</code> → Python raises <code>MemoryError</code>.</td>
+              <td>Stops memory-exhaustion bombs (<code>bytearray(4 &lt;&lt; 30)</code>) without triggering the host OOM killer.</td>
+            </tr>
+            <tr>
+              <td><code>RLIMIT_CPU</code></td>
+              <td><code>30 s</code><br><span style="color:var(--text-dim);font-size:0.78rem;">(= --timeout)</span></td>
+              <td><span class="badge badge-info">Per-Process</span></td>
+              <td><code>SIGXCPU</code> at soft limit, <code>SIGKILL</code> at hard limit. Because soft == hard, kernel kills immediately.</td>
+              <td>Terminates tight CPU spin loops (<code>while True: pass</code>).</td>
+            </tr>
+            <tr>
+              <td><code>RLIMIT_FSIZE</code></td>
+              <td><code>50 MiB</code></td>
+              <td><span class="badge badge-purple">Per-File</span></td>
+              <td><code>SIGXFSZ</code> (ignored by Python) + <code>write()</code> returns <code>EFBIG</code> → <code>OSError(27)</code>.</td>
+              <td>Prevents writing huge output/temp files (e.g., 200 MB disk fill).</td>
+            </tr>
+            <tr>
+              <td><code>RLIMIT_NPROC</code></td>
+              <td><code>64</code></td>
+              <td><span class="badge badge-errno">Per-Real-UID</span></td>
+              <td><code>fork()</code>/<code>clone()</code> fails with <code>EAGAIN</code> → <code>BlockingIOError</code>.</td>
+              <td>Blunts fork bombs so they cannot exhaust host PIDs before wall-clock timeout reaps them.</td>
+            </tr>
+            <tr>
+              <td><code>RLIMIT_NOFILE</code></td>
+              <td><code>128</code></td>
+              <td><span class="badge badge-info">Per-Process</span></td>
+              <td><code>open()</code>/<code>pipe()</code> returns <code>EMFILE</code> → <code>OSError(24)</code>.</td>
+              <td>Prevents file-descriptor table exhaustion.</td>
+            </tr>
+            <tr>
+              <td><code>RLIMIT_CORE</code></td>
+              <td><code>0</code></td>
+              <td><span class="badge badge-info">Per-Process</span></td>
+              <td>Kernel skips writing core dump files on crash/signal.</td>
+              <td>Prevents disk fill or leaking process memory into <code>out_dir</code> on crashes.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Interactive Lab 2: Clamping Simulator -->
+      <div class="widget" id="lab-rlimit">
+        <div class="widget-head">
+          <div class="widget-title">⚡ Interactive Lab: Why Clamping to <code>min(val, hard)</code> Is Mandatory</div>
+          <span class="badge badge-info">sandbox_run.py:125-127</span>
+        </div>
+        <p style="font-size:0.88rem;color:var(--text-muted);margin-bottom:14px;">
+          Unprivileged processes can only <strong>lower</strong> their hard limit—never raise it. If a Kubernetes pod or Docker
+          <code>--ulimit</code> already enforces a tighter hard limit than <code>sandbox_run.py</code>'s default, calling
+          <code>setrlimit</code> without clamping throws <code>ValueError / EPERM</code> and aborts stage-2!
+        </p>
+        <div class="slider-row">
+          <div>
+            <label for="reqLimit">Requested <code>--mem-mb</code>: <strong id="reqLimitVal">1024 MiB</strong></label>
+            <input type="range" id="reqLimit" min="128" max="4096" step="128" value="1024">
+          </div>
+          <div>
+            <label for="hardLimit">Container Existing Hard Limit: <strong id="hardLimitVal">512 MiB</strong></label>
+            <input type="range" id="hardLimit" min="256" max="4224" step="128" value="512">
+            <div style="font-size:0.75rem;color:var(--text-dim);">Drag all the way right for <code>RLIM_INFINITY</code></div>
+          </div>
+        </div>
+        <div class="card" id="clampOutput" style="margin:0;background:var(--bg-code);font-family:var(--font-mono);font-size:0.84rem;"></div>
+      </div>
+
+      <h3>Critical Gotchas &amp; <code>rlimits</code> vs <code>cgroups v2</code></h3>
+      <div class="grid-2">
+        <div class="callout warn" style="margin:0;">
+          <div class="callout-title">Gotcha 1: Why <code>RLIMIT_CPU</code> Doesn't Catch <code>time.sleep()</code></div>
+          <code>RLIMIT_CPU</code> counts only <strong>user + kernel CPU execution time</strong>. A script that calls
+          <code>time.sleep(3600)</code> or blocks on a lock uses ~0.00 seconds of CPU and will sit forever if you only rely on
+          <code>RLIMIT_CPU</code>. That is why Section 3's parent-side wall-clock timeout is indispensable.
+        </div>
+        <div class="callout warn" style="margin:0;">
+          <div class="callout-title">Gotcha 2: Per-Process vs Per-UID vs Per-Tree</div>
+          <code>RLIMIT_AS</code> and <code>RLIMIT_CPU</code> apply <strong>per process</strong>—if a script forks 10 children,
+          each gets its own 1 GiB virtual limit. Conversely, <code>RLIMIT_NPROC</code> counts <strong>all tasks belonging to the same real UID</strong>
+          across the entire container (including the parent server's threads if they share a non-root UID like <code>10001</code>!).
+        </div>
+      </div>
+
+      <div class="table-wrap" style="margin-top:16px;">
+        <table>
+          <thead>
+            <tr>
+              <th>Dimension</th>
+              <th>POSIX <code>rlimits</code> (used by <code>sandbox_run.py</code>)</th>
+              <th>Linux <code>cgroups v2</code></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Privileges needed</td>
+              <td><strong>None</strong> (works inside any unprivileged container).</td>
+              <td>Requires delegated cgroup v2 subtree write access (rare in default containers).</td>
+            </tr>
+            <tr>
+              <td>Memory accounting</td>
+              <td><code>RLIMIT_AS</code> = virtual address space per process (includes shared mappings).</td>
+              <td><code>memory.max</code> = actual RSS + page cache across entire process tree.</td>
+            </tr>
+            <tr>
+              <td>Task / PID cap</td>
+              <td><code>RLIMIT_NPROC</code> = shared across the real UID.</td>
+              <td><code>pids.max</code> = strictly isolated per cgroup subtree.</td>
+            </tr>
+            <tr>
+              <td>Disk quota</td>
+              <td><code>RLIMIT_FSIZE</code> = per single file (<code>check_outputs</code> adds post-run total cap).</td>
+              <td>Pair with tmpfs size mount or filesystem project quotas for live total bytes.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ================================================================ SECTION 3 -->
+    <section class="chapter" id="sec-killpg">
+      <div class="chapter-header">
+        <span class="chapter-tag">SECTION 03</span>
+        <h2>Wall-Clock Timeout &amp; <code>killpg(SIGKILL)</code></h2>
+      </div>
+
+      <p>
+        Killing just <code>proc.kill()</code> (<code>kill(proc.pid, SIGKILL)</code>) is a classic sandboxing bug: if an untrusted
+        script spawns a subprocess or calls <code>os.fork()</code>, killing the leader leaves orphaned descendants running in the
+        background—still burning CPU, filling disk, or holding stdout pipes open so the parent hangs.
+      </p>
+
+      <div class="diagram-box">
+        <svg class="diagram" viewBox="0 0 920 325" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Process Group Kill Lifecycle">
+          <defs>
+            <marker id="pgArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#60a5fa"/>
+            </marker>
+            <marker id="pgKill" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#f87171"/>
+            </marker>
+          </defs>
+
+          <!-- Parent box -->
+          <rect x="20" y="20" width="250" height="122" rx="12" fill="#151e30" stroke="#60a5fa" stroke-width="1.8"/>
+          <text x="36" y="44" fill="#60a5fa" font-family="monospace" font-size="12" font-weight="700">Parent (sandbox_run.run)</text>
+          <text x="36" y="65" fill="#9aa8c2" font-family="monospace" font-size="11">PID = 100 · PGID = 100</text>
+          <text x="36" y="88" fill="#e6edf7" font-family="sans-serif" font-size="11.5">• Spawns with start_new_session=True</text>
+          <text x="36" y="108" fill="#e6edf7" font-family="sans-serif" font-size="11.5">• 2 daemon threads drain stdout/stderr</text>
+          <text x="36" y="128" fill="#e6edf7" font-family="sans-serif" font-size="11.5">• Calls proc.wait(timeout=30)</text>
+
+          <!-- Popen arrow -->
+          <line x1="270" y1="74" x2="352" y2="74" stroke="#60a5fa" stroke-width="2" marker-end="url(#pgArr)"/>
+          <text x="311" y="64" fill="#60a5fa" font-family="monospace" font-size="10" text-anchor="middle">setsid()</text>
+
+          <!-- Process Group Cage -->
+          <rect x="356" y="18" width="544" height="222" rx="14" fill="rgba(248,113,113,0.06)" stroke="#f87171" stroke-width="2" stroke-dasharray="7,4"/>
+          <text x="374" y="40" fill="#f87171" font-family="monospace" font-size="12" font-weight="700">NEW SESSION &amp; PROCESS GROUP: SID = 200, PGID = 200 (Escaping Blocked!)</text>
+
+          <!-- Child leader -->
+          <rect x="376" y="56" width="210" height="72" rx="10" fill="#151e30" stroke="#a78bfa" stroke-width="1.5"/>
+          <text x="481" y="78" fill="#e6edf7" font-family="monospace" font-size="11.5" font-weight="700" text-anchor="middle">Job Leader (PID 200)</text>
+          <text x="481" y="96" fill="#a78bfa" font-family="monospace" font-size="10.5" text-anchor="middle">PGID = 200 · SID = 200</text>
+          <text x="481" y="114" fill="#9aa8c2" font-family="sans-serif" font-size="10.5" text-anchor="middle">Exits early OR times out</text>
+
+          <!-- Forked children -->
+          <line x1="586" y1="78" x2="644" y2="78" stroke="#60a5fa" stroke-width="1.6" marker-end="url(#pgArr)"/>
+          <line x1="586" y1="108" x2="644" y2="164" stroke="#60a5fa" stroke-width="1.6" marker-end="url(#pgArr)"/>
+          <text x="615" y="70" fill="#9aa8c2" font-family="monospace" font-size="9.5" text-anchor="middle">fork()</text>
+
+          <rect x="648" y="52" width="232" height="58" rx="9" fill="#151e30" stroke="#374b73" stroke-width="1.4"/>
+          <text x="764" y="73" fill="#e6edf7" font-family="monospace" font-size="11" font-weight="700" text-anchor="middle">Orphan Worker (PID 201)</text>
+          <text x="764" y="92" fill="#9aa8c2" font-family="monospace" font-size="10" text-anchor="middle">Inherited PGID = 200 (still trapped)</text>
+
+          <rect x="648" y="132" width="232" height="92" rx="9" fill="#151e30" stroke="#fbbf24" stroke-width="1.4"/>
+          <text x="764" y="153" fill="#e6edf7" font-family="monospace" font-size="11" font-weight="700" text-anchor="middle">Escape Attempt (PID 202)</text>
+          <text x="764" y="172" fill="#fbbf24" font-family="monospace" font-size="10" text-anchor="middle">calls setsid() / setpgid()</text>
+          <rect x="668" y="182" width="192" height="30" rx="6" fill="rgba(248,113,113,0.16)" stroke="#f87171"/>
+          <text x="764" y="201" fill="#f87171" font-family="monospace" font-size="10.5" font-weight="700" text-anchor="middle">seccomp → EPERM (trapped!)</text>
+
+          <!-- Killpg execution box -->
+          <rect x="20" y="188" width="250" height="114" rx="12" fill="rgba(248,113,113,0.10)" stroke="#f87171" stroke-width="1.8"/>
+          <text x="36" y="212" fill="#f87171" font-family="monospace" font-size="11.5" font-weight="700">Unconditional Cleanup</text>
+          <text x="36" y="234" fill="#e6edf7" font-family="monospace" font-size="11">os.killpg(200, SIGKILL)</text>
+          <text x="36" y="255" fill="#9aa8c2" font-family="sans-serif" font-size="11">Runs on TimeoutExpired AND</text>
+          <text x="36" y="272" fill="#9aa8c2" font-family="sans-serif" font-size="11">on normal exit! Atomically</text>
+          <text x="36" y="289" fill="#9aa8c2" font-family="sans-serif" font-size="11">kills PIDs 200, 201, 202...</text>
+
+          <line x1="145" y1="142" x2="145" y2="186" stroke="#f87171" stroke-width="1.8" marker-end="url(#pgKill)"/>
+          <path d="M 270 245 L 320 245 L 320 190 L 354 190" fill="none" stroke="#f87171" stroke-width="2.2" marker-end="url(#pgKill)"/>
+          <text x="628" y="278" fill="#34d399" font-family="monospace" font-size="11" font-weight="700" text-anchor="middle">→ proc.wait() + readers.join(2) + shutil.rmtree(tmp)</text>
+          <text x="628" y="298" fill="#9aa8c2" font-family="sans-serif" font-size="11" text-anchor="middle">Zero leaked background processes · Zero pipe deadlocks</text>
+        </svg>
+        <div class="diagram-caption">Figure 2: How <code>start_new_session=True</code>, seccomp blocking <code>setsid</code>/<code>setpgid</code>, and unconditional <code>os.killpg(proc.pid, SIGKILL)</code> work together to guarantee total process-tree cleanup.</div>
+      </div>
+
+      <pre><code>timed_out = <span class="kw">False</span>
+<span class="kw">try</span>:
+    proc.wait(timeout)
+<span class="kw">except</span> subprocess.TimeoutExpired:
+    timed_out = <span class="kw">True</span>
+<span class="kw">try</span>:
+    os.killpg(proc.pid, signal.SIGKILL)  <span class="cm"># also reaps leftovers; setsid/setpgid are blocked</span>
+<span class="kw">except</span> ProcessLookupError:
+    <span class="kw">pass</span>
+proc.wait()</code></pre>
+
+      <div class="grid-3">
+        <div class="card">
+          <h4 style="margin:0 0 6px;color:var(--accent);">1. Why <code>start_new_session=True</code>?</h4>
+          <p style="margin:0;font-size:0.89rem;">
+            Instructs Python's <code>Popen</code> to call <code>setsid()</code> in the child immediately after <code>fork()</code> (before
+            seccomp is installed!). The child becomes leader of a brand-new session &amp; process group with <code>PGID == proc.pid</code>—separate
+            from the parent server's process group so <code>killpg</code> never kills the parent!
+          </p>
+        </div>
+        <div class="card">
+          <h4 style="margin:0 0 6px;color:var(--red);">2. Why Run <code>killpg</code> on Normal Exit Too?</h4>
+          <p style="margin:0;font-size:0.89rem;">
+            Suppose a script runs <code>if os.fork() == 0: time.sleep(999)</code> and the parent child exits immediately with code 0.
+            <code>proc.wait(timeout)</code> returns cleanly! Running <code>os.killpg(proc.pid, SIGKILL)</code> unconditionally ensures
+            every lingering background orphan is instantly destroyed (and <code>ProcessLookupError</code> is harmlessly ignored if none remain).
+          </p>
+        </div>
+        <div class="card">
+          <h4 style="margin:0 0 6px;color:var(--amber);">3. Why Seccomp Blocks <code>setsid</code> / <code>setpgid</code></h4>
+          <p style="margin:0;font-size:0.89rem;">
+            Without seccomp, a forked grandchild could call <code>os.setsid()</code> or <code>os.setpgid(0, 0)</code> to move into a
+            <em>different</em> process group and completely evade <code>killpg(proc.pid, SIGKILL)</code>. Blocking syscalls <code>112</code>/<code>109</code>
+            (x86_64) and <code>157</code>/<code>154</code> (aarch64) welds every descendant into <code>PGID = proc.pid</code>.
+          </p>
+        </div>
+      </div>
+
+      <div class="callout">
+        <div class="callout-title">Subtle Bonus Detail: Preventing Pipe Deadlocks with <code>read_capped()</code></div>
+        Lines 147–154 spawn two daemon threads draining <code>proc.stdout</code> and <code>proc.stderr</code>. Even after the 1 MiB
+        capture cap (<code>cap = 1 &lt;&lt; 20</code>) is reached, <code>read_capped()</code> <strong>keeps reading and discarding chunks</strong>
+        (setting <code>truncated = True</code>). If it stopped reading, the 64 KiB kernel pipe buffer would fill up and block the child forever!
+      </div>
+    </section>
+
+    <!-- ================================================================ SECTION 4 -->
+    <section class="chapter" id="sec-seccomp">
+      <div class="chapter-header">
+        <span class="chapter-tag">SECTION 04</span>
+        <h2><code>seccomp-bpf</code> (Classic BPF Syscall Filtering)</h2>
+      </div>
+
+      <p>
+        Linux <strong>seccomp mode 2</strong> (<code>SECCOMP_MODE_FILTER</code>) attaches a classic BPF (<code>cBPF</code>) bytecode program
+        directly to the syscall entry path. Every time the confined process (or any descendant) invokes a syscall, the kernel packs the
+        syscall metadata into a 64-byte <code>struct seccomp_data</code> buffer and runs the BPF program in a fast in-kernel virtual machine
+        with a single 32-bit accumulator register <code>A</code>.
+      </p>
+
+      <div class="diagram-box">
+        <svg class="diagram" viewBox="0 0 920 198" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="struct seccomp_data and struct sock_fprog memory layout">
+          <text x="20" y="24" fill="#60a5fa" font-family="monospace" font-size="12.5" font-weight="700">struct seccomp_data (64 bytes — input buffer to LD_W_ABS)</text>
+
+          <!-- Byte cells -->
+          <rect x="20" y="38" width="115" height="62" rx="6" fill="rgba(96,165,250,0.16)" stroke="#60a5fa" stroke-width="1.5"/>
+          <text x="77" y="58" fill="#60a5fa" font-family="monospace" font-size="11" font-weight="700" text-anchor="middle">offset 0 (u32)</text>
+          <text x="77" y="76" fill="#e6edf7" font-family="monospace" font-size="12" font-weight="700" text-anchor="middle">nr</text>
+          <text x="77" y="92" fill="#9aa8c2" font-family="monospace" font-size="9.5" text-anchor="middle">syscall number</text>
+
+          <rect x="142" y="38" width="135" height="62" rx="6" fill="rgba(248,113,113,0.16)" stroke="#f87171" stroke-width="1.5"/>
+          <text x="209" y="58" fill="#f87171" font-family="monospace" font-size="11" font-weight="700" text-anchor="middle">offset 4 (u32)</text>
+          <text x="209" y="76" fill="#e6edf7" font-family="monospace" font-size="12" font-weight="700" text-anchor="middle">arch</text>
+          <text x="209" y="92" fill="#9aa8c2" font-family="monospace" font-size="9.5" text-anchor="middle">AUDIT_ARCH_*</text>
+
+          <rect x="284" y="38" width="165" height="62" rx="6" fill="#151e30" stroke="#374b73" stroke-width="1.3"/>
+          <text x="366" y="58" fill="#9aa8c2" font-family="monospace" font-size="11" text-anchor="middle">offset 8 (u64)</text>
+          <text x="366" y="76" fill="#e6edf7" font-family="monospace" font-size="11.5" text-anchor="middle">instruction_pointer</text>
+          <text x="366" y="92" fill="#6f7f9e" font-family="monospace" font-size="9.5" text-anchor="middle">RIP / PC</text>
+
+          <rect x="456" y="38" width="190" height="62" rx="6" fill="rgba(52,211,153,0.16)" stroke="#34d399" stroke-width="1.5"/>
+          <text x="551" y="58" fill="#34d399" font-family="monospace" font-size="11" font-weight="700" text-anchor="middle">offset 16 (u64)</text>
+          <text x="551" y="76" fill="#e6edf7" font-family="monospace" font-size="12" font-weight="700" text-anchor="middle">args[0]</text>
+          <text x="551" y="92" fill="#9aa8c2" font-family="monospace" font-size="9.5" text-anchor="middle">low 32b @16: domain / flags</text>
+
+          <rect x="653" y="38" width="247" height="62" rx="6" fill="#151e30" stroke="#374b73" stroke-width="1.3"/>
+          <text x="776" y="58" fill="#9aa8c2" font-family="monospace" font-size="11" text-anchor="middle">offsets 24..56 (5 × u64)</text>
+          <text x="776" y="76" fill="#e6edf7" font-family="monospace" font-size="11.5" text-anchor="middle">args[1] .. args[5]</text>
+          <text x="776" y="92" fill="#6f7f9e" font-family="monospace" font-size="9.5" text-anchor="middle">remaining syscall registers</text>
+
+          <!-- sock_fprog -->
+          <text x="20" y="132" fill="#a78bfa" font-family="monospace" font-size="12.5" font-weight="700">Installation: prctl(PR_SET_SECCOMP=22, SECCOMP_MODE_FILTER=2, &amp;sock_fprog, 0, 0)</text>
+          <rect x="20" y="144" width="120" height="40" rx="6" fill="#151e30" stroke="#a78bfa"/>
+          <text x="80" y="168" fill="#e6edf7" font-family="monospace" font-size="11" text-anchor="middle">len (H: u16)</text>
+          <rect x="144" y="144" width="150" height="40" rx="6" fill="#0d1321" stroke="#374b73" stroke-dasharray="4,3"/>
+          <text x="219" y="168" fill="#6f7f9e" font-family="monospace" font-size="10.5" text-anchor="middle">xxxxxx (6B pad)</text>
+          <rect x="298" y="144" width="210" height="40" rx="6" fill="#151e30" stroke="#a78bfa"/>
+          <text x="403" y="168" fill="#e6edf7" font-family="monospace" font-size="11" text-anchor="middle">*filter (P: u64 ptr)</text>
+
+          <line x1="508" y1="164" x2="554" y2="164" stroke="#a78bfa" stroke-width="1.6" marker-end="url(#pgArr)"/>
+          <rect x="558" y="144" width="342" height="40" rx="6" fill="rgba(167,139,250,0.12)" stroke="#a78bfa"/>
+          <text x="729" y="168" fill="#e6edf7" font-family="monospace" font-size="10.5" text-anchor="middle">sock_filter[] = struct.pack("HBBI", code, jt, jf, k)</text>
+        </svg>
+        <div class="diagram-caption">Figure 3: Exact offsets loaded by <code>sandbox_run.py</code> (<code>LD_W_ABS 4</code> for <code>arch</code>, <code>0</code> for <code>nr</code>, <code>16</code> for <code>args[0]</code>) and the 64-bit <code>struct sock_fprog</code> packed with <code>"HxxxxxxP"</code>.</div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h4 style="margin:0 0 8px;color:var(--red);">Why <code>AUDIT_ARCH</code> + <code>x32</code> Checks Are Non-Negotiable</h4>
+          <p style="margin:0;font-size:0.9rem;">
+            On Linux <code>x86_64</code>, a process can invoke 32-bit <code>i386</code> syscalls via <code>int 0x80</code> where
+            syscall numbers are completely different (<code>AUDIT_ARCH_I386 = 0x40000003</code>). Worse, the <strong>x32 ABI</strong>
+            shares <code>AUDIT_ARCH_X86_64</code> (<code>0xC000003E</code>) but sets bit 30 (<code>nr |= 0x40000000</code>)!
+            <code>sandbox_run.py</code> checks <code>arch == AUDIT_ARCH[ARCH]</code> and <code>nr &lt; 0x40000000</code> first; any
+            mismatch immediately returns <code>SECCOMP_RET_KILL_PROCESS</code> (<code>0x80000000</code>).
+          </p>
+        </div>
+        <div class="card">
+          <h4 style="margin:0 0 8px;color:var(--amber);">Why <code>clone3</code> Returns <code>ENOSYS</code> (38), Not <code>EPERM</code> (1)</h4>
+          <p style="margin:0;font-size:0.9rem;">
+            <code>clone3(struct clone_args *cl_args, size_t size)</code> passes namespace flags inside a <em>userspace pointer</em>.
+            Seccomp-bpf <strong>cannot dereference pointers</strong> (doing so would allow a TOCTOU race where a sibling thread flips
+            the struct after inspection). Returning <code>ERRNO(38)</code> (<code>ENOSYS</code>) makes glibc gracefully fall back to
+            legacy <code>clone(flags, ...)</code> where <code>flags</code> sits directly in register <code>args[0]</code>, letting us
+            mask <code>CLONE_NS_MASK = 0x7E020080</code> while still allowing normal threads!
+          </p>
+        </div>
+        <div class="card">
+          <h4 style="margin:0 0 8px;color:var(--accent-2);">Why <code>socket(AF_UNIX)</code> Is Blocked Too</h4>
+          <p style="margin:0;font-size:0.9rem;">
+            Even with Landlock ABI 6, Landlock scopes <em>abstract</em> UNIX sockets and TCP, but <strong>does not mediate pathname
+            UNIX socket <code>connect()</code></strong> (for example, a bind-mounted <code>/var/run/docker.sock</code> or local proxy
+            socket). Blocking <code>socket()</code> for <em>every</em> address family cuts off TCP, UDP, DNS, AF_NETLINK, AF_PACKET,
+            and AF_UNIX at once—while allowing <code>socketpair(AF_UNIX)</code> (anonymous local pair) so Python's
+            <code>multiprocessing</code>/<code>selectors</code> keep working.
+          </p>
+        </div>
+        <div class="card">
+          <h4 style="margin:0 0 8px;color:var(--cyan);">Why <code>io_uring_*</code> &amp; 34 Other Syscalls Are Blocked</h4>
+          <p style="margin:0;font-size:0.9rem;">
+            <code>io_uring_setup/enter/register</code> execute I/O and syscalls asynchronously via shared kernel ring buffers,
+            bypassing seccomp's per-syscall hook (and expanding kernel attack surface). The 37-entry <code>DENY</code> list also
+            blocks <code>ptrace</code>/<code>process_vm_*</code>, <code>mount*</code>/<code>fsopen</code>/<code>open_tree</code>,
+            <code>unshare</code>/<code>setns</code>, <code>bpf</code>, <code>keyctl</code>, <code>userfaultfd</code>,
+            <code>open_by_handle_at</code>, kernel modules, and <code>setsid</code>/<code>setpgid</code>.
+          </p>
+        </div>
+      </div>
+
+      <!-- Interactive Lab 3: BPF Syscall Simulator -->
+      <div class="widget" id="lab-bpf">
+        <div class="widget-head">
+          <div class="widget-title">⚡ Interactive Lab: Live <code>seccomp-bpf</code> Syscall Tracer</div>
+          <div class="btn-group">
+            <button class="btn active" id="archX86" type="button">x86_64 (0xC000003E)</button>
+            <button class="btn" id="archArm" type="button">aarch64 (0xC00000B7)</button>
+          </div>
+        </div>
+        <p style="font-size:0.87rem;color:var(--text-muted);margin-bottom:10px;">
+          Select a syscall below to run it through the <strong>exact</strong> cBPF program built by <code>seccomp_program()</code>
+          in <code>sandbox_run.py:88-104</code>. Watch the accumulator <code>A</code>, jumps (<code>jt</code>/<code>jf</code>), and final verdict.
+        </p>
+
+        <div class="bpf-presets" id="bpfPresets"></div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+          <div class="btn-group">
+            <button class="btn primary" id="bpfPlay" type="button">▶ Animate Trace</button>
+            <button class="btn" id="bpfPrev" type="button">← Step Back</button>
+            <button class="btn" id="bpfNext" type="button">Step Next →</button>
+            <button class="btn" id="bpfEnd" type="button">⏭ Jump to Verdict</button>
+          </div>
+          <div id="bpfStepCounter" style="font-family:var(--font-mono);font-size:0.82rem;color:var(--text-muted);"></div>
+        </div>
+
+        <div class="bpf-grid">
+          <div>
+            <div style="font-family:var(--font-mono);font-size:0.74rem;color:var(--text-dim);margin-bottom:6px;display:flex;justify-content:space-between;">
+              <span>BPF INSTRUCTION STREAM (compact view of executed path)</span>
+              <span>PC · OPCODE · BRANCH</span>
+            </div>
+            <div class="bpf-trace" id="bpfTrace"></div>
+          </div>
+          <div class="vm-panel" id="bpfVmPanel"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ SECTION 5 -->
+    <section class="chapter" id="sec-landlock">
+      <div class="chapter-header">
+        <span class="chapter-tag">SECTION 05</span>
+        <h2>Landlock LSM (Unprivileged Filesystem &amp; Scoping)</h2>
+      </div>
+
+      <p>
+        <strong>Landlock</strong> is an unprivileged, stackable Linux Security Module (LSM) merged in Linux 5.13. While
+        <code>seccomp-bpf</code> filters syscalls by number and register values, seccomp cannot inspect file paths safely.
+        Landlock fills that gap cleanly inside the kernel VFS layer: a process declares which access rights it wants to restrict,
+        adds explicit <strong>allow-list rules</strong> pinned to open <code>O_PATH</code> file descriptors, and activates the
+        ruleset on itself. Anything not explicitly allowed is <strong>denied with <code>EACCES</code></strong>.
+      </p>
+
+      <div class="diagram-box">
+        <svg class="diagram" viewBox="0 0 920 226" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Landlock 3-Syscall Workflow and Monotonic Stacking">
+          <defs>
+            <marker id="llArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+            </marker>
+          </defs>
+
+          <!-- Step 1 -->
+          <rect x="18" y="22" width="248" height="118" rx="10" fill="#151e30" stroke="#34d399" stroke-width="1.5"/>
+          <text x="34" y="45" fill="#34d399" font-family="monospace" font-size="11.5" font-weight="700">1. syscall 444 (CREATE)</text>
+          <text x="34" y="65" fill="#e6edf7" font-family="monospace" font-size="10.5">landlock_create_ruleset()</text>
+          <text x="34" y="86" fill="#9aa8c2" font-family="sans-serif" font-size="11">• flags=1 queries kernel ABI</text>
+          <text x="34" y="104" fill="#9aa8c2" font-family="sans-serif" font-size="11">• pack("QQQ", fs, net, scoped)</text>
+          <text x="34" y="122" fill="#fbbf24" font-family="monospace" font-size="10.5">→ returns ruleset_fd</text>
+
+          <line x1="266" y1="81" x2="306" y2="81" stroke="#34d399" stroke-width="2" marker-end="url(#llArr)"/>
+
+          <!-- Step 2 -->
+          <rect x="310" y="22" width="286" height="118" rx="10" fill="#151e30" stroke="#60a5fa" stroke-width="1.5"/>
+          <text x="326" y="45" fill="#60a5fa" font-family="monospace" font-size="11.5" font-weight="700">2. syscall 445 (ADD_RULE)</text>
+          <text x="326" y="65" fill="#e6edf7" font-family="monospace" font-size="10.5">landlock_add_rule(fd, 1, &amp;rule, 0)</text>
+          <text x="326" y="86" fill="#9aa8c2" font-family="sans-serif" font-size="11">• Open each path: O_PATH | O_CLOEXEC</text>
+          <text x="326" y="104" fill="#9aa8c2" font-family="sans-serif" font-size="11">• Non-dirs masked with FILE_ONLY</text>
+          <text x="326" y="122" fill="#60a5fa" font-family="monospace" font-size="10.5">PathBeneath(u64 access, i32 pfd)</text>
+
+          <line x1="596" y1="81" x2="636" y2="81" stroke="#34d399" stroke-width="2" marker-end="url(#llArr)"/>
+
+          <!-- Step 3 -->
+          <rect x="640" y="22" width="262" height="118" rx="10" fill="#151e30" stroke="#a78bfa" stroke-width="1.5"/>
+          <text x="656" y="45" fill="#a78bfa" font-family="monospace" font-size="11.5" font-weight="700">3. syscall 446 (RESTRICT)</text>
+          <text x="656" y="65" fill="#e6edf7" font-family="monospace" font-size="10.5">landlock_restrict_self(fd, 0)</text>
+          <text x="656" y="86" fill="#9aa8c2" font-family="sans-serif" font-size="11">• Requires PR_SET_NO_NEW_PRIVS</text>
+          <text x="656" y="104" fill="#9aa8c2" font-family="sans-serif" font-size="11">• Pushes new layer onto domain</text>
+          <text x="656" y="122" fill="#f87171" font-family="monospace" font-size="10.5">Irreversible · Inherited</text>
+
+          <!-- Monotonic stacking strip -->
+          <rect x="18" y="160" width="884" height="50" rx="10" fill="rgba(167,139,250,0.09)" stroke="#4c3f7a"/>
+          <text x="36" y="182" fill="#e6edf7" font-family="sans-serif" font-size="12" font-weight="700">Monotonic Stacking Rule:</text>
+          <text x="206" y="182" fill="#9aa8c2" font-family="sans-serif" font-size="12">Access is granted iff <tspan fill="#34d399" font-weight="700">Layer 1 ALLOWS</tspan> AND <tspan fill="#60a5fa" font-weight="700">Layer 2 ALLOWS</tspan> AND ... Layer N ALLOWS.</text>
+          <text x="36" y="200" fill="#9aa8c2" font-family="monospace" font-size="10.5">Adding a second permissive Landlock layer inside the sandbox (tested in test_sandbox.py escape_tricks) can NEVER grant /etc/passwd!</text>
+        </svg>
+        <div class="diagram-caption">Figure 4: Landlock's three syscalls (444/445/446 — identical on x86_64 and aarch64) and why stacking a second ruleset can only tighten restrictions.</div>
+      </div>
+
+      <h3>Landlock ABI Evolution (ABI 1 → ABI 7)</h3>
+      <p>
+        Linux rejects any access bit unsupported by the running kernel with <code>EINVAL</code>. Therefore, <code>sandbox_run.py</code>
+        first probes <code>landlock_abi()</code> (<code>syscall(444, NULL, 0, 1)</code>) and adapts its <code>struct.pack("QQQ", fs_mask, net, scoped)</code>
+        header gracefully across kernel versions:
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ABI</th>
+              <th>Linux Kernel</th>
+              <th>New Capabilities</th>
+              <th>How <code>sandbox_run.py</code> Uses It</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><span class="badge badge-info">ABI 1</span></td>
+              <td>5.13</td>
+              <td>Core 13 FS rights (bits 0..12: <code>EXECUTE</code> → <code>MAKE_SYM</code>)</td>
+              <td><code>fs_mask = (1 &lt;&lt; 13) - 1</code> (<code>0x1FFF</code>); baseline filesystem allow-list.</td>
+            </tr>
+            <tr>
+              <td><span class="badge badge-info">ABI 2</span></td>
+              <td>5.19</td>
+              <td><code>FS_REFER</code> (bit 13) — cross-directory rename/link</td>
+              <td><code>fs_mask = (1 &lt;&lt; 14) - 1</code> (<code>0x3FFF</code>); granted only in <code>RW</code>.</td>
+            </tr>
+            <tr>
+              <td><span class="badge badge-info">ABI 3</span></td>
+              <td>6.2</td>
+              <td><code>FS_TRUNCATE</code> (bit 14) — <code>truncate()</code> / <code>O_TRUNC</code></td>
+              <td><code>fs_mask = (1 &lt;&lt; 15) - 1</code> (<code>0x7FFF</code>); granted in <code>RW</code> &amp; <code>FILE_ONLY</code>.</td>
+            </tr>
+            <tr>
+              <td><span class="badge badge-purple">ABI 4</span></td>
+              <td>6.7</td>
+              <td><code>handled_access_net</code>: <code>BIND_TCP</code> (1), <code>CONNECT_TCP</code> (2)</td>
+              <td>Sets <code>net = 0b11</code> with <strong>zero net rules</strong> → denies all TCP bind &amp; connect!</td>
+            </tr>
+            <tr>
+              <td><span class="badge badge-purple">ABI 5</span></td>
+              <td>6.10</td>
+              <td><code>FS_IOCTL_DEV</code> (bit 15) — <code>ioctl()</code> on device files</td>
+              <td><code>fs_mask = (1 &lt;&lt; 16) - 1</code> (<code>0xFFFF</code>); denied on devices by omission in RO/RW.</td>
+            </tr>
+            <tr>
+              <td><span class="badge badge-allow">ABI 6</span></td>
+              <td>6.12</td>
+              <td><code>scoped</code>: abstract UNIX sockets (1) + signals (2)</td>
+              <td>Sets <code>scoped = 0b11</code> → blocks abstract sockets &amp; <code>kill(ppid)</code> outside domain!</td>
+            </tr>
+            <tr>
+              <td><span class="badge badge-allow">ABI 7</span></td>
+              <td>6.15</td>
+              <td>Audit logging flags for <code>landlock_restrict_self()</code></td>
+              <td>Backwards-compatible with the 24-byte <code>QQQ</code> ruleset attr; all 16 FS + net + scope active.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Bitmask Inspector -->
+      <div class="card">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+          <h4 style="margin:0;">Inspect <code>sandbox_run.py</code>'s 16-Bit Landlock Masks</h4>
+          <div class="btn-group" id="maskBtns">
+            <button class="btn active" data-mask="RO" type="button">RO (0x000D)</button>
+            <button class="btn" data-mask="RW" type="button">RW (0x61BE)</button>
+            <button class="btn" data-mask="FILE_ONLY" type="button">FILE_ONLY (0xC007)</button>
+            <button class="btn" data-mask="RW_FILE" type="button">RW &amp; FILE_ONLY (/dev/null)</button>
+          </div>
+        </div>
+        <div id="maskDesc" style="font-size:0.86rem;color:var(--text-muted);margin-bottom:10px;"></div>
+        <div class="bitmask-grid" id="bitmaskGrid"></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="callout warn" style="margin:0;">
+          <div class="callout-title">Why <code>RW</code> Forbids <code>EXECUTE</code> &amp; <code>MAKE_SYM</code></div>
+          Omitting <code>EXECUTE</code> enforces <strong>W^X on disk</strong>: an untrusted script cannot compile or drop an ELF binary
+          in <code>$OUTPUT_DIR</code> or <code>$TMPDIR</code> and execute it. Omitting <code>MAKE_SYM</code> stops symlink attacks
+          (<code>os.symlink("/etc/passwd", "$OUTPUT_DIR/l")</code>) that could trick the parent server into reading or serving host files.
+        </div>
+        <div class="callout" style="margin:0;">
+          <div class="callout-title">Why <code>O_PATH</code> + <code>FILE_ONLY</code> Masking Matters</div>
+          Opening a rule target with <code>os.O_PATH | os.O_CLOEXEC</code> pins the inode without needing read/write permissions or
+          triggering device side effects. If the target is a regular file or device (like <code>/dev/null</code>, <code>/dev/urandom</code>,
+          or <code>/etc/ld.so.cache</code>), Landlock returns <code>EINVAL</code> if you attach directory-only bits (<code>READ_DIR</code>,
+          <code>MAKE_REG</code>, etc.)—so lines 54–55 mask <code>acc &amp;= FILE_ONLY</code>!
+        </div>
+      </div>
+
+      <!-- Interactive Lab 4: Landlock Path-Access Tester -->
+      <div class="widget" id="lab-landlock">
+        <div class="widget-head">
+          <div class="widget-title">⚡ Interactive Lab: Landlock Path-Access Tester</div>
+          <div class="btn-group" id="opBtns">
+            <button class="btn active" data-op="read" type="button">Read</button>
+            <button class="btn" data-op="write" type="button">Write / Create</button>
+            <button class="btn" data-op="exec" type="button">Execute</button>
+            <button class="btn" data-op="symlink" type="button">Symlink</button>
+          </div>
+        </div>
+        <p style="font-size:0.87rem;color:var(--text-muted);margin-bottom:12px;">
+          Pick a target path and filesystem operation to see whether the confined child is <strong>ALLOWED</strong> or
+          <strong>DENIED (EACCES)</strong> under <code>sandbox_run.py</code>'s default allow-list.
+        </p>
+        <div class="path-grid">
+          <div class="path-list" id="pathList"></div>
+          <div class="path-detail" id="pathDetail"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ SECTION 6 -->
+    <section class="chapter" id="sec-matrix">
+      <div class="chapter-header">
+        <span class="chapter-tag">SECTION 06</span>
+        <h2>Defense-in-Depth Matrix &amp; Self-Check Quiz</h2>
+      </div>
+
+      <p>
+        <code>test_sandbox.py</code> runs <strong>12 end-to-end probes</strong> inside the container to verify that legitimate
+        <code>python-docx</code> work succeeds while every escape, exfiltration, and denial-of-service vector is blocked. Notice how
+        critical attacks are stopped by <em>multiple independent layers</em> (defense in depth).
+      </p>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+        <div class="btn-group" id="matrixFilters">
+          <button class="btn active" data-layer="all" type="button">All 12 Probes</button>
+          <button class="btn" data-layer="landlock" type="button">Landlock</button>
+          <button class="btn" data-layer="seccomp" type="button">seccomp-bpf</button>
+          <button class="btn" data-layer="rlimits" type="button">rlimits</button>
+          <button class="btn" data-layer="killpg" type="button">Timeout / killpg</button>
+          <button class="btn" data-layer="validator" type="button">Output Validator</button>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table id="matrixTable">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Test Case (<code>test_sandbox.py</code>)</th>
+              <th>Clean Env / NNP</th>
+              <th>rlimits</th>
+              <th>Landlock LSM</th>
+              <th>seccomp-bpf</th>
+              <th>Timeout + killpg</th>
+              <th>Output Validator</th>
+            </tr>
+          </thead>
+          <tbody id="matrixBody"></tbody>
+        </table>
+      </div>
+
+      <!-- Interactive Lab 5: Self-Check Quiz -->
+      <div class="widget" id="lab-quiz">
+        <div class="widget-head">
+          <div class="widget-title">⚡ Self-Check Quiz (6 Questions)</div>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span class="badge badge-info" id="quizScore">Score: 0 / 6</span>
+            <button class="btn" id="quizReset" type="button">Reset Quiz</button>
+          </div>
+        </div>
+        <div id="quizContainer"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<script>
+(() => {
+  // ---------------------------------------------------------------- Theme & Mobile Nav
+  const root = document.documentElement;
+  const themeBtn = document.getElementById("themeBtn");
+  const mobileThemeBtn = document.getElementById("mobileThemeBtn");
+  const themeIcon = document.getElementById("themeIcon");
+  const themeLabel = document.getElementById("themeLabel");
+  const sidebar = document.getElementById("sidebar");
+  const mobileMenuBtn = document.getElementById("mobileMenuBtn");
+
+  function applyTheme(t) {
+    root.setAttribute("data-theme", t);
+    try { localStorage.setItem("sbx-guide-theme", t); } catch (_) {}
+    if (t === "light") {
+      themeIcon.textContent = "🌙";
+      themeLabel.textContent = "Switch to Dark Mode";
+    } else {
+      themeIcon.textContent = "☀️";
+      themeLabel.textContent = "Switch to Light Mode";
+    }
+  }
+
+  let savedTheme = "dark";
+  try { savedTheme = localStorage.getItem("sbx-guide-theme") || "dark"; } catch (_) {}
+  applyTheme(savedTheme);
+
+  function toggleTheme() {
+    applyTheme(root.getAttribute("data-theme") === "dark" ? "light" : "dark");
+  }
+  themeBtn.addEventListener("click", toggleTheme);
+  mobileThemeBtn.addEventListener("click", toggleTheme);
+
+  mobileMenuBtn.addEventListener("click", () => sidebar.classList.toggle("open"));
+  sidebar.querySelectorAll("a.nav-link").forEach(a => {
+    a.addEventListener("click", () => sidebar.classList.remove("open"));
+  });
+
+  // Scroll spy
+  const chapters = Array.from(document.querySelectorAll("section.chapter"));
+  const navLinks = Array.from(document.querySelectorAll("#navList a.nav-link"));
+  const spy = new IntersectionObserver(entries => {
+    entries.forEach(entry => {
+      if (entry.isIntersecting) {
+        const id = entry.target.id;
+        navLinks.forEach(l => l.classList.toggle("active", l.getAttribute("href") === "#" + id));
+      }
+    });
+  }, { rootMargin: "-20% 0px -70% 0px" });
+  chapters.forEach(c => spy.observe(c));
+
+  // ---------------------------------------------------------------- Lab 1: Stage-2 Sequence Explorer
+  const STAGE_STEPS = [
+    {
+      num: "Step 1",
+      short: "setrlimit",
+      title: "Lower Soft & Hard Resource Limits",
+      lines: "sandbox_run.py:121-127",
+      code: 'for res, val in ((RLIMIT_AS, mem), (RLIMIT_CPU, cpu), (RLIMIT_FSIZE, fsize),\n                 (RLIMIT_NPROC, nproc), (RLIMIT_NOFILE, 128), (RLIMIT_CORE, 0)):\n    hard = resource.getrlimit(res)[1]\n    val = val if hard == RLIM_INFINITY else min(val, hard)\n    resource.setrlimit(res, (val, val))',
+      kernel: "Mutates task->signal->rlim[res].rlim_cur and rlim_max.",
+      whyOrder: "Runs first while the process still has normal syscalls and before dropping UID (lowering limits never requires root, and clamping to min(val, hard) ensures compatibility with tighter container limits)."
+    },
+    {
+      num: "Step 2",
+      short: "Drop UID",
+      title: "Drop Root to UID 65534 (nobody) if euid == 0",
+      lines: "sandbox_run.py:128-129",
+      code: 'if os.geteuid() == 0:\n    os.setgroups([])\n    os.setgid(cfg["uid"])   # 65534\n    os.setuid(cfg["uid"])   # 65534',
+      kernel: "Clears supplementary groups, sets real/effective/saved GID & UID to 65534, and drops all POSIX capabilities.",
+      whyOrder: "MUST run BEFORE PR_SET_NO_NEW_PRIVS or seccomp—and setgroups() + setgid() MUST run BEFORE setuid(65534), because once UID becomes non-zero the kernel strips CAP_SETGID and subsequent setgroups/setgid calls fail with EPERM."
+    },
+    {
+      num: "Step 3",
+      short: "NNP = 1",
+      title: "Set PR_SET_NO_NEW_PRIVS",
+      lines: "sandbox_run.py:130-131",
+      code: 'if libc.prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS\n    raise OSError(ctypes.get_errno(), "PR_SET_NO_NEW_PRIVS")',
+      kernel: "Sets current->atomic_flags |= PFA_NO_NEW_PRIVS (irreversible one-way latch).",
+      whyOrder: "MUST run BEFORE landlock_restrict_self() and prctl(PR_SET_SECCOMP)! Without CAP_SYS_ADMIN, the Linux kernel refuses both Landlock and seccomp with EPERM unless NO_NEW_PRIVS is already active."
+    },
+    {
+      num: "Step 4",
+      short: "Landlock",
+      title: "Apply Landlock LSM Ruleset",
+      lines: "sandbox_run.py:132-137",
+      code: 'abi = landlock_abi()\nif abi:\n    apply_landlock(cfg["ro"], cfg["rw"], abi)\nelif not cfg["allow_no_landlock"]:\n    raise OSError("Landlock unavailable...")',
+      kernel: "Calls syscalls 444 (create), 445 (add_rule for each O_PATH fd), 446 (restrict_self) to push an immutable Landlock domain.",
+      whyOrder: "Runs BEFORE os.execve() so the untrusted job can never see unrestricted paths, yet keeps RO EXECUTE access on Python + /lib so step 6's execve(sys.executable) still succeeds. Fails closed if Landlock is missing."
+    },
+    {
+      num: "Step 5",
+      short: "seccomp",
+      title: "Install Classic BPF Syscall Filter",
+      lines: "sandbox_run.py:138",
+      code: 'apply_seccomp()  # prctl(22, 2, &sock_fprog, 0, 0)',
+      kernel: "Attaches validated cBPF bytecode to task->seccomp.filter chain (SECCOMP_MODE_FILTER).",
+      whyOrder: "Installed LAST before execve so stage2 setup never risks colliding with blocked syscalls—and immediately seals off socket(), clone3(), namespace flags, io_uring, ptrace, mount, and setsid/setpgid."
+    },
+    {
+      num: "Step 6",
+      short: "execve()",
+      title: "Replace Image with Untrusted Python Job",
+      lines: "sandbox_run.py:140",
+      code: 'os.execve(sys.executable, [sys.executable, "-I", "-B", cfg["job"]], cfg["env"])',
+      kernel: "Replaces virtual memory with fresh Python interpreter + clean 6-var env while PRESERVING rlimits, UID, NNP, Landlock, seccomp, and PGID.",
+      whyOrder: "Because execve replaces the address space, no stage2 Python objects or parent config JSON remain in memory. If any earlier step raised an exception, the except block calls os._exit(125) so untrusted code never executes."
+    }
+  ];
+
+  const stageStepsEl = document.getElementById("stageSteps");
+  const stageDetailEl = document.getElementById("stageDetail");
+
+  function renderStageStep(idx) {
+    const s = STAGE_STEPS[idx];
+    stageStepsEl.querySelectorAll(".stage-step-btn").forEach((b, i) => b.classList.toggle("active", i === idx));
+    stageDetailEl.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+        <strong style="font-size:1.02rem;color:var(--accent);">${s.num}: ${s.title}</strong>
+        <span class="badge badge-info">${s.lines}</span>
+      </div>
+      <pre style="margin:8px 0 12px;"><code>${escapeHtml(s.code)}</code></pre>
+      <div style="font-size:0.89rem;margin-bottom:8px;"><strong>Kernel state:</strong> ${escapeHtml(s.kernel)}</div>
+      <div style="font-size:0.89rem;color:var(--text-muted);"><strong>Why this exact position:</strong> ${escapeHtml(s.whyOrder)}</div>
+    `;
+  }
+
+  STAGE_STEPS.forEach((s, i) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "stage-step-btn" + (i === 0 ? " active" : "");
+    btn.innerHTML = `<div class="step-n">${s.num}</div><div class="step-name">${s.short}</div>`;
+    btn.addEventListener("click", () => renderStageStep(i));
+    stageStepsEl.appendChild(btn);
+  });
+  renderStageStep(0);
+
+  // ---------------------------------------------------------------- Lab 2: rlimit Clamp Simulator
+  const reqLimit = document.getElementById("reqLimit");
+  const hardLimit = document.getElementById("hardLimit");
+  const reqLimitVal = document.getElementById("reqLimitVal");
+  const hardLimitVal = document.getElementById("hardLimitVal");
+  const clampOutput = document.getElementById("clampOutput");
+
+  function updateClamp() {
+    const req = parseInt(reqLimit.value, 10);
+    const hardRaw = parseInt(hardLimit.value, 10);
+    const isInf = hardRaw > 4096;
+    reqLimitVal.textContent = req + " MiB";
+    hardLimitVal.textContent = isInf ? "RLIM_INFINITY (-1)" : hardRaw + " MiB";
+
+    const clamped = isInf ? req : Math.min(req, hardRaw);
+    const wouldFailWithoutClamp = !isInf && req > hardRaw;
+
+    clampOutput.innerHTML = `
+      <div><span style="color:var(--text-dim);">hard = resource.getrlimit(RLIMIT_AS)[1]</span>  →  <strong>${isInf ? "RLIM_INFINITY" : hardRaw + " MiB"}</strong></div>
+      <div style="margin-top:4px;"><span style="color:var(--text-dim);">val  = val if hard == RLIM_INFINITY else min(val, hard)</span>  →  <strong style="color:var(--green);">${clamped} MiB</strong></div>
+      <div style="margin-top:4px;"><span style="color:var(--text-dim);">resource.setrlimit(RLIMIT_AS, (${clamped} MiB, ${clamped} MiB))</span>  →  <span class="badge badge-allow">SUCCESS</span></div>
+      <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);font-family:var(--font-sans);font-size:0.86rem;color:${wouldFailWithoutClamp ? "var(--amber)" : "var(--text-muted)"};">
+        ${wouldFailWithoutClamp
+          ? `⚠️ Without clamping, requesting ${req} MiB when container hard limit is ${hardRaw} MiB would crash stage2 with <code>ValueError: not allowed to raise maximum limit</code> (kernel <code>EPERM</code>)!`
+          : isInf
+            ? `Container has no existing cap (<code>RLIM_INFINITY</code>), so <code>sandbox_run.py</code> sets both soft and hard limits to ${req} MiB—locking it permanently.`
+            : `Requested ${req} MiB is ≤ container hard limit (${hardRaw} MiB), so both soft and hard limits drop to ${req} MiB.`}
+      </div>
+    `;
+  }
+  reqLimit.addEventListener("input", updateClamp);
+  hardLimit.addEventListener("input", updateClamp);
+  updateClamp();
+
+  // ---------------------------------------------------------------- Lab 3: seccomp-bpf Simulator
+  const AUDIT_ARCH = { x86_64: 0xC000003E, aarch64: 0xC00000B7 };
+  const NR_MAP = {
+    socket: [41, 198], socketpair: [53, 199], clone: [56, 220], clone3: [435, 435],
+    ptrace: [101, 117], process_vm_readv: [310, 270], process_vm_writev: [311, 271],
+    mount: [165, 40], umount2: [166, 39], pivot_root: [155, 41], chroot: [161, 51],
+    unshare: [272, 97], setns: [308, 268], keyctl: [250, 219], add_key: [248, 217],
+    request_key: [249, 218], bpf: [321, 280], perf_event_open: [298, 241],
+    io_uring_setup: [425, 425], io_uring_enter: [426, 426], io_uring_register: [427, 427],
+    userfaultfd: [323, 282], kexec_load: [246, 104], init_module: [175, 105],
+    finit_module: [313, 273], delete_module: [176, 106], open_by_handle_at: [304, 265],
+    name_to_handle_at: [303, 264], open_tree: [428, 428], move_mount: [429, 429],
+    fsopen: [430, 430], fsconfig: [431, 431], fsmount: [432, 432], fspick: [433, 433],
+    mount_setattr: [442, 442], setsid: [112, 157], setpgid: [109, 154],
+    acct: [163, 89], swapon: [167, 224], quotactl: [179, 60], reboot: [169, 142]
+  };
+  const DENY_LIST = Object.keys(NR_MAP).filter(k => !["socket", "socketpair", "clone", "clone3"].includes(k));
+  const CLONE_NS_MASK = 0x7E020080;
+
+  function buildProgram(arch) {
+    const idx = arch === "x86_64" ? 0 : 1;
+    const nr = {};
+    for (const [k, v] of Object.entries(NR_MAP)) nr[k] = v[idx];
+    const p = [];
+    const add = (op, k, jt, jf, note) => p.push({ pc: p.length, op, k, jt, jf, note });
+
+    add("LD_W_ABS", 4, 0, 0, "A = seccomp_data.arch (offset 4)");
+    add("JEQ", AUDIT_ARCH[arch], 1, 0, `if A == AUDIT_ARCH_${arch.toUpperCase()} jump +1`);
+    add("RET", 0x80000000, 0, 0, "SECCOMP_RET_KILL_PROCESS (wrong arch!)");
+    add("LD_W_ABS", 0, 0, 0, "A = seccomp_data.nr (offset 0)");
+    if (arch === "x86_64") {
+      add("JGE", 0x40000000, 0, 1, "if nr >= 0x40000000 (x32 ABI) fall through");
+      add("RET", 0x80000000, 0, 0, "SECCOMP_RET_KILL_PROCESS (x32 ABI!)");
+    }
+    for (const name of DENY_LIST) {
+      add("JEQ", nr[name], 0, 1, `if nr == ${name} (${nr[name]})`);
+      add("RET", 0x00050001, 0, 0, `ERRNO(1) EPERM [${name}]`);
+    }
+    add("JEQ", nr.socket, 0, 1, `if nr == socket (${nr.socket})`);
+    add("RET", 0x00050001, 0, 0, "ERRNO(1) EPERM [all socket families]");
+    add("JEQ", nr.clone3, 0, 1, `if nr == clone3 (${nr.clone3})`);
+    add("RET", 0x00050026, 0, 0, "ERRNO(38) ENOSYS [glibc falls back to clone]");
+
+    add("JEQ", nr.socketpair, 0, 4, `if nr == socketpair (${nr.socketpair}) else +4`);
+    add("LD_W_ABS", 16, 0, 0, "A = args[0] (socketpair domain, offset 16)");
+    add("JEQ", 1, 0, 1, "if domain == AF_UNIX (1)");
+    add("RET", 0x7FFF0000, 0, 0, "ALLOW [AF_UNIX socketpair]");
+    add("RET", 0x00050001, 0, 0, "ERRNO(1) EPERM [non-AF_UNIX socketpair]");
+
+    add("JEQ", nr.clone, 0, 4, `if nr == clone (${nr.clone}) else +4`);
+    add("LD_W_ABS", 16, 0, 0, "A = args[0] (clone flags low 32b, offset 16)");
+    add("JSET", CLONE_NS_MASK, 0, 1, "if (flags & 0x7E020080) != 0 [any NS flag]");
+    add("RET", 0x00050001, 0, 0, "ERRNO(1) EPERM [namespace clone denied]");
+    add("RET", 0x7FFF0000, 0, 0, "ALLOW [normal fork/thread clone]");
+
+    add("RET", 0x7FFF0000, 0, 0, "ALLOW [default: mediated by Landlock]");
+    return p;
+  }
+
+  function getPresets(arch) {
+    const x = arch === "x86_64";
+    return [
+      {
+        id: "openat", label: "openat()",
+        nr: x ? 257 : 56, archVal: AUDIT_ARCH[arch], arg0: 0xFFFFFF9C,
+        callStr: 'openat(AT_FDCWD, "/etc/passwd", O_RDONLY)',
+        why: "Not in seccomp's deny list, so BPF returns ALLOW—and the kernel immediately hands the path check off to Landlock LSM, which denies /etc/passwd with EACCES."
+      },
+      {
+        id: "sock_inet", label: "socket(AF_INET)",
+        nr: x ? 41 : 198, archVal: AUDIT_ARCH[arch], arg0: 2,
+        callStr: "socket(AF_INET=2, SOCK_STREAM, 0)",
+        why: "Matches the unconditional socket() check and returns ERRNO(1) EPERM. Kills TCP, UDP, and DNS before any connection can even be created."
+      },
+      {
+        id: "sock_unix", label: "socket(AF_UNIX)",
+        nr: x ? 41 : 198, archVal: AUDIT_ARCH[arch], arg0: 1,
+        callStr: "socket(AF_UNIX=1, SOCK_STREAM, 0)",
+        why: "socket() is denied for EVERY family, including AF_UNIX, because Landlock does not mediate pathname UNIX socket connect() (e.g., /var/run/docker.sock or local proxies)."
+      },
+      {
+        id: "sp_unix", label: "socketpair(AF_UNIX)",
+        nr: x ? 53 : 199, archVal: AUDIT_ARCH[arch], arg0: 1,
+        callStr: "socketpair(AF_UNIX=1, SOCK_STREAM, 0, sv)",
+        why: "BPF loads args[0] at offset 16, sees domain == 1 (AF_UNIX), and returns ALLOW. Anonymous socketpairs cannot reach external peers and are needed by Python multiprocessing/selectors."
+      },
+      {
+        id: "sp_inet", label: "socketpair(AF_INET)",
+        nr: x ? 53 : 199, archVal: AUDIT_ARCH[arch], arg0: 2,
+        callStr: "socketpair(AF_INET=2, SOCK_STREAM, 0, sv)",
+        why: "BPF loads args[0] (2 != 1), jumps over ALLOW, and returns ERRNO(1) EPERM."
+      },
+      {
+        id: "clone3", label: "clone3()",
+        nr: 435, archVal: AUDIT_ARCH[arch], arg0: 0x7FFC1000,
+        callStr: "clone3(&clone_args, 88)",
+        why: "Returns ERRNO(38) ENOSYS (not EPERM!). Because BPF cannot dereference the userspace pointer &clone_args safely, ENOSYS forces glibc to fall back to legacy clone() whose flags ARE inspectable in args[0]."
+      },
+      {
+        id: "clone_ns", label: "clone(CLONE_NEWUSER)",
+        nr: x ? 56 : 220, archVal: AUDIT_ARCH[arch], arg0: 0x10000011,
+        callStr: "clone(CLONE_NEWUSER|SIGCHLD = 0x10000011, ...)",
+        why: "BPF loads args[0] (offset 16) and runs JSET 0x7E020080. Bit 0x10000000 (CLONE_NEWUSER) matches → returns ERRNO(1) EPERM! Prevents creating user/net/mount namespaces to escalate capabilities."
+      },
+      {
+        id: "clone_thr", label: "clone(thread)",
+        nr: x ? 56 : 220, archVal: AUDIT_ARCH[arch], arg0: 0x003D0F00,
+        callStr: "clone(CLONE_VM|FS|FILES|SIGHAND|THREAD = 0x003D0F00, ...)",
+        why: "0x003D0F00 & 0x7E020080 == 0 (no namespace flags set), so JSET branches to ALLOW. Normal Python threading and subprocess forks work seamlessly."
+      },
+      {
+        id: "io_uring", label: "io_uring_setup()",
+        nr: 425, archVal: AUDIT_ARCH[arch], arg0: 32,
+        callStr: "io_uring_setup(entries=32, &params)",
+        why: "Matched in DENY list → ERRNO(1) EPERM. io_uring submits syscalls asynchronously via shared ring buffers, bypassing classic seccomp syscall filtering."
+      },
+      {
+        id: "setsid", label: "setsid()",
+        nr: x ? 112 : 157, archVal: AUDIT_ARCH[arch], arg0: 0,
+        callStr: "setsid()",
+        why: "Matched in DENY list → ERRNO(1) EPERM. Prevents any child from creating a new session/process group to escape the parent's os.killpg(proc.pid, SIGKILL)."
+      },
+      {
+        id: "x32", label: "x32 socket (0x40000029)",
+        nr: 0x40000029, archVal: AUDIT_ARCH[arch], arg0: 2,
+        callStr: "x32 ABI syscall nr=0x40000029 (bit 30 set)",
+        why: x
+          ? "Even though arch == AUDIT_ARCH_X86_64, instruction [4] JGE 0x40000000 catches the x32 ABI bit and immediately returns SECCOMP_RET_KILL_PROCESS (0x80000000)!"
+          : "On aarch64 there is no x32 ABI (so JGE 0x40000000 is omitted); an unrecognized nr falls through to ALLOW unless matched. Switch to x86_64 to watch the x32 KILL trigger!"
+      },
+      {
+        id: "bad_arch", label: "i386 int 0x80 (wrong arch)",
+        nr: 102, archVal: 0x40000003, arg0: 1,
+        callStr: "32-bit i386 socketcall (AUDIT_ARCH_I386 = 0x40000003)",
+        why: "Instruction [1] checks seccomp_data.arch against AUDIT_ARCH. Because 0x40000003 mismatches, the filter immediately returns SECCOMP_RET_KILL_PROCESS (0x80000000) before even looking at nr."
+      }
+    ];
+  }
+
+  function runBpfTrace(prog, sc) {
+    let pc = 0;
+    let A = 0;
+    const steps = [];
+    for (let guard = 0; guard < 300 && pc < prog.length; guard++) {
+      const ins = prog[pc];
+      const rec = { pc, ins, A_before: A, A_after: A, branch: "", verdict: null };
+      if (ins.op === "LD_W_ABS") {
+        if (ins.k === 0) A = sc.nr >>> 0;
+        else if (ins.k === 4) A = sc.archVal >>> 0;
+        else if (ins.k === 16) A = sc.arg0 >>> 0;
+        rec.A_after = A;
+        rec.branch = `A ← 0x${A.toString(16).toUpperCase()}`;
+        pc += 1;
+      } else if (ins.op === "JEQ") {
+        const eq = (A >>> 0) === (ins.k >>> 0);
+        rec.branch = eq ? `TRUE (+${ins.jt})` : `false (+${ins.jf})`;
+        pc += 1 + (eq ? ins.jt : ins.jf);
+      } else if (ins.op === "JGE") {
+        const ge = (A >>> 0) >= (ins.k >>> 0);
+        rec.branch = ge ? `TRUE (+${ins.jt})` : `false (+${ins.jf})`;
+        pc += 1 + (ge ? ins.jt : ins.jf);
+      } else if (ins.op === "JSET") {
+        const hit = ((A & ins.k) >>> 0) !== 0;
+        rec.branch = hit ? `MASK HIT (+${ins.jt})` : `0 (+${ins.jf})`;
+        pc += 1 + (hit ? ins.jt : ins.jf);
+      } else if (ins.op === "RET") {
+        rec.verdict = ins.k;
+        rec.branch = formatVerdict(ins.k).short;
+        steps.push(rec);
+        break;
+      }
+      steps.push(rec);
+    }
+    return steps;
+  }
+
+  function formatVerdict(v) {
+    if (v === 0x7FFF0000) return { short: "ALLOW", cls: "badge-allow", rowCls: "verdict-allow", desc: "0x7FFF0000 (SECCOMP_RET_ALLOW)" };
+    if (v === 0x80000000) return { short: "KILL", cls: "badge-kill", rowCls: "verdict-kill", desc: "0x80000000 (SECCOMP_RET_KILL_PROCESS)" };
+    if ((v & 0xFFFF0000) === 0x00050000) {
+      const err = v & 0xFFFF;
+      const ename = err === 1 ? "EPERM" : err === 38 ? "ENOSYS" : "ERR" + err;
+      return { short: `ERRNO(${err}) ${ename}`, cls: "badge-errno", rowCls: "verdict-errno", desc: `0x${v.toString(16).toUpperCase().padStart(8,"0")} (SECCOMP_RET_ERRNO | ${err} ${ename})` };
+    }
+    return { short: "0x" + v.toString(16), cls: "badge-info", rowCls: "", desc: String(v) };
+  }
+
+  // Build compact display list: collapse skipped DENY checks that didn't match so the trace is super readable!
+  function compactSteps(steps) {
+    const out = [];
+    let skipped = 0;
+    let firstSkipPc = -1;
+    let lastSkipPc = -1;
+    for (let i = 0; i < steps.length; i++) {
+      const s = steps[i];
+      const isSkipDeny = s.ins.op === "JEQ" && s.ins.note.startsWith("if nr == ") &&
+        !s.ins.note.includes("socket") && !s.ins.note.includes("clone") && s.branch.startsWith("false");
+      if (isSkipDeny) {
+        if (skipped === 0) firstSkipPc = s.pc;
+        lastSkipPc = s.pc;
+        skipped++;
+      } else {
+        if (skipped > 0) {
+          out.push({
+            collapsed: true,
+            pcRange: `${firstSkipPc}..${lastSkipPc}`,
+            count: skipped,
+            A_after: s.A_before
+          });
+          skipped = 0;
+        }
+        out.push(s);
+      }
+    }
+    if (skipped > 0) {
+      out.push({ collapsed: true, pcRange: `${firstSkipPc}..${lastSkipPc}`, count: skipped, A_after: steps[steps.length - 1].A_after });
+    }
+    return out;
+  }
+
+  let currentArch = "x86_64";
+  let currentPresetId = "sock_unix";
+  let currentCompact = [];
+  let currentStepIdx = 0;
+  let animTimer = null;
+
+  const archX86 = document.getElementById("archX86");
+  const archArm = document.getElementById("archArm");
+  const bpfPresetsEl = document.getElementById("bpfPresets");
+  const bpfTraceEl = document.getElementById("bpfTrace");
+  const bpfVmPanelEl = document.getElementById("bpfVmPanel");
+  const bpfStepCounter = document.getElementById("bpfStepCounter");
+  const bpfPlay = document.getElementById("bpfPlay");
+  const bpfPrev = document.getElementById("bpfPrev");
+  const bpfNext = document.getElementById("bpfNext");
+  const bpfEnd = document.getElementById("bpfEnd");
+
+  function stopAnim() {
+    if (animTimer) { clearInterval(animTimer); animTimer = null; }
+    bpfPlay.textContent = "▶ Animate Trace";
+  }
+
+  function loadBpfScenario(presetId, jumpToEnd) {
+    stopAnim();
+    currentPresetId = presetId;
+    const presets = getPresets(currentArch);
+    const sc = presets.find(p => p.id === presetId) || presets[0];
+    const prog = buildProgram(currentArch);
+    const fullSteps = runBpfTrace(prog, sc);
+    currentCompact = compactSteps(fullSteps);
+    currentStepIdx = jumpToEnd ? currentCompact.length - 1 : 0;
+
+    bpfPresetsEl.querySelectorAll(".bpf-chip").forEach(c => c.classList.toggle("active", c.dataset.id === sc.id));
+    renderBpfState(sc, prog.length);
+  }
+
+  function renderBpfState(sc, totalIns) {
+    bpfStepCounter.textContent = `Trace step ${currentStepIdx + 1} / ${currentCompact.length} (${totalIns} total BPF insns on ${currentArch})`;
+    bpfPrev.disabled = currentStepIdx <= 0;
+    bpfNext.disabled = currentStepIdx >= currentCompact.length - 1;
+
+    bpfTraceEl.innerHTML = "";
+    currentCompact.forEach((item, idx) => {
+      const row = document.createElement("div");
+      row.className = "bpf-row";
+      if (idx < currentStepIdx) row.classList.add("visited");
+      if (idx === currentStepIdx) {
+        if (!item.collapsed && item.verdict !== null) {
+          row.classList.add(formatVerdict(item.verdict).rowCls);
+        } else {
+          row.classList.add("current");
+        }
+      }
+      if (item.collapsed) {
+        row.innerHTML = `
+          <span class="bpf-pc">[${item.pcRange}]</span>
+          <span class="bpf-op" style="color:var(--text-dim);">… checked ${item.count} non-matching DENY syscalls …</span>
+          <span class="bpf-res" style="color:var(--text-dim);">all false</span>
+        `;
+      } else {
+        const kHex = item.ins.op === "LD_W_ABS" ? String(item.ins.k) :
+          (item.ins.k >= 0x1000 ? "0x" + item.ins.k.toString(16).toUpperCase() : String(item.ins.k));
+        const opStr = item.ins.op === "RET"
+          ? `RET ${formatVerdict(item.ins.k).short}`
+          : item.ins.op === "LD_W_ABS"
+            ? `LD_W_ABS [${kHex}]`
+            : `${item.ins.op} ${kHex}, jt=${item.ins.jt}, jf=${item.ins.jf}`;
+        row.innerHTML = `
+          <span class="bpf-pc">[${String(item.pc).padStart(2, "0")}]</span>
+          <span class="bpf-op"><strong>${escapeHtml(opStr)}</strong><div style="font-size:0.71rem;color:var(--text-dim);">${escapeHtml(item.ins.note)}</div></span>
+          <span class="bpf-res">${escapeHtml(item.branch)}</span>
+        `;
+      }
+      row.style.cursor = "pointer";
+      row.addEventListener("click", () => { stopAnim(); currentStepIdx = idx; renderBpfState(sc, totalIns); });
+      bpfTraceEl.appendChild(row);
+    });
+
+    // Scroll active row into view inside container
+    const activeRow = bpfTraceEl.children[currentStepIdx];
+    if (activeRow) activeRow.scrollIntoView({ block: "nearest" });
+
+    const cur = currentCompact[currentStepIdx];
+    const last = currentCompact[currentCompact.length - 1];
+    const finalV = formatVerdict(last.verdict);
+    const done = currentStepIdx === currentCompact.length - 1;
+    const accVal = cur.A_after >>> 0;
+
+    bpfVmPanelEl.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <strong style="font-size:0.9rem;">Simulated Syscall</strong>
+        <span class="badge ${done ? finalV.cls : "badge-info"}">${done ? finalV.short : "EVALUATING..."}</span>
+      </div>
+      <div style="font-family:var(--font-mono);font-size:0.8rem;padding:8px 10px;border-radius:7px;background:var(--bg-card);border:1px solid var(--border);">
+        ${escapeHtml(sc.callStr)}
+      </div>
+      <div class="vm-kv">
+        <span class="vm-k">seccomp.arch</span><span class="vm-v">0x${sc.archVal.toString(16).toUpperCase()}</span>
+        <span class="vm-k">seccomp.nr</span><span class="vm-v">${sc.nr} (0x${sc.nr.toString(16).toUpperCase()})</span>
+        <span class="vm-k">args[0]</span><span class="vm-v">0x${(sc.arg0 >>> 0).toString(16).toUpperCase()}</span>
+        <span class="vm-k">Register A</span><span class="vm-v" style="color:var(--cyan);">0x${accVal.toString(16).toUpperCase()} (${accVal})</span>
+        <span class="vm-k">Current PC</span><span class="vm-v">${cur.collapsed ? cur.pcRange : cur.pc}</span>
+      </div>
+      <div style="border-top:1px solid var(--border);padding-top:10px;font-size:0.86rem;">
+        <div style="margin-bottom:6px;"><strong>Verdict:</strong> <span class="badge ${finalV.cls}">${finalV.desc}</span></div>
+        <div style="color:var(--text-muted);line-height:1.5;">${escapeHtml(sc.why)}</div>
+      </div>
+    `;
+  }
+
+  function rebuildPresetButtons() {
+    bpfPresetsEl.innerHTML = "";
+    getPresets(currentArch).forEach(p => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "bpf-chip" + (p.id === currentPresetId ? " active" : "");
+      b.dataset.id = p.id;
+      b.textContent = p.label;
+      b.addEventListener("click", () => loadBpfScenario(p.id, true));
+      bpfPresetsEl.appendChild(b);
+    });
+  }
+
+  archX86.addEventListener("click", () => {
+    currentArch = "x86_64";
+    archX86.classList.add("active");
+    archArm.classList.remove("active");
+    rebuildPresetButtons();
+    loadBpfScenario(currentPresetId, true);
+  });
+  archArm.addEventListener("click", () => {
+    currentArch = "aarch64";
+    archArm.classList.add("active");
+    archX86.classList.remove("active");
+    rebuildPresetButtons();
+    loadBpfScenario(currentPresetId, true);
+  });
+
+  bpfPrev.addEventListener("click", () => {
+    stopAnim();
+    if (currentStepIdx > 0) {
+      currentStepIdx--;
+      const sc = getPresets(currentArch).find(p => p.id === currentPresetId);
+      renderBpfState(sc, buildProgram(currentArch).length);
+    }
+  });
+  bpfNext.addEventListener("click", () => {
+    stopAnim();
+    if (currentStepIdx < currentCompact.length - 1) {
+      currentStepIdx++;
+      const sc = getPresets(currentArch).find(p => p.id === currentPresetId);
+      renderBpfState(sc, buildProgram(currentArch).length);
+    }
+  });
+  bpfEnd.addEventListener("click", () => {
+    stopAnim();
+    currentStepIdx = currentCompact.length - 1;
+    const sc = getPresets(currentArch).find(p => p.id === currentPresetId);
+    renderBpfState(sc, buildProgram(currentArch).length);
+  });
+  bpfPlay.addEventListener("click", () => {
+    if (animTimer) { stopAnim(); return; }
+    currentStepIdx = 0;
+    const sc = getPresets(currentArch).find(p => p.id === currentPresetId);
+    const totalIns = buildProgram(currentArch).length;
+    renderBpfState(sc, totalIns);
+    bpfPlay.textContent = "⏸ Pause";
+    animTimer = setInterval(() => {
+      if (currentStepIdx < currentCompact.length - 1) {
+        currentStepIdx++;
+        renderBpfState(sc, totalIns);
+      } else {
+        stopAnim();
+      }
+    }, 520);
+  });
+
+  rebuildPresetButtons();
+  loadBpfScenario("sock_unix", true);
+
+  // ---------------------------------------------------------------- Lab 4a: Landlock Bitmask Inspector
+  const FS_BITS = [
+    { bit: 0,  name: "EXECUTE",     abi: "ABI 1", file: true },
+    { bit: 1,  name: "WRITE_FILE",  abi: "ABI 1", file: true },
+    { bit: 2,  name: "READ_FILE",   abi: "ABI 1", file: true },
+    { bit: 3,  name: "READ_DIR",    abi: "ABI 1", file: false },
+    { bit: 4,  name: "REMOVE_DIR",  abi: "ABI 1", file: false },
+    { bit: 5,  name: "REMOVE_FILE", abi: "ABI 1", file: false },
+    { bit: 6,  name: "MAKE_CHAR",   abi: "ABI 1", file: false },
+    { bit: 7,  name: "MAKE_DIR",    abi: "ABI 1", file: false },
+    { bit: 8,  name: "MAKE_REG",    abi: "ABI 1", file: false },
+    { bit: 9,  name: "MAKE_SOCK",   abi: "ABI 1", file: false },
+    { bit: 10, name: "MAKE_FIFO",   abi: "ABI 1", file: false },
+    { bit: 11, name: "MAKE_BLOCK",  abi: "ABI 1", file: false },
+    { bit: 12, name: "MAKE_SYM",    abi: "ABI 1", file: false },
+    { bit: 13, name: "REFER",       abi: "ABI 2", file: false },
+    { bit: 14, name: "TRUNCATE",    abi: "ABI 3", file: true },
+    { bit: 15, name: "IOCTL_DEV",   abi: "ABI 5", file: true }
+  ];
+
+  const MASKS = {
+    RO: {
+      val: 0x000D,
+      desc: "Applied to Python runtime dirs, /lib, /usr/lib, $INPUT_DIR, and extra_ro: EXECUTE | READ_FILE | READ_DIR (0x000D). Allows importing/executing Python and reading inputs without modifying anything."
+    },
+    RW: {
+      val: 0x61BE,
+      desc: "Applied to $OUTPUT_DIR and private $TMPDIR: READ/WRITE/REMOVE/MAKE_DIR/MAKE_REG/REFER/TRUNCATE (0x61BE). Deliberately EXCLUDES EXECUTE (W^X), MAKE_SYM (no symlinks), MAKE_SOCK/FIFO/CHAR/BLOCK, and IOCTL_DEV."
+    },
+    FILE_ONLY: {
+      val: 0xC007,
+      desc: "Mask of rights legal on non-directory inodes (EXECUTE | WRITE_FILE | READ_FILE | TRUNCATE | IOCTL_DEV = 0xC007). Landlock returns EINVAL if directory-only bits are attached to a file/device fd."
+    },
+    RW_FILE: {
+      val: 0x61BE & 0xC007,
+      desc: "Effective mask for /dev/null (RW & FILE_ONLY = 0x4006: WRITE_FILE | READ_FILE | TRUNCATE). Strips READ_DIR, MAKE_REG, REMOVE_*, REFER so landlock_add_rule() succeeds on a character device."
+    }
+  };
+
+  const bitmaskGrid = document.getElementById("bitmaskGrid");
+  const maskDesc = document.getElementById("maskDesc");
+  const maskBtns = document.getElementById("maskBtns");
+
+  function renderMask(key) {
+    const m = MASKS[key];
+    maskDesc.textContent = m.desc;
+    maskBtns.querySelectorAll("button").forEach(b => b.classList.toggle("active", b.dataset.mask === key));
+    bitmaskGrid.innerHTML = "";
+    FS_BITS.forEach(f => {
+      const on = ((m.val >> f.bit) & 1) === 1;
+      const div = document.createElement("div");
+      div.className = "bit-cell " + (on ? "on" : "off");
+      div.innerHTML = `
+        <div class="b-idx">bit ${f.bit} · 0x${(1 << f.bit).toString(16).padStart(4, "0")}</div>
+        <div class="b-name">${on ? "✓ " : "✗ "}${f.name}</div>
+        <div class="b-abi">${f.abi}${f.file ? " · file-ok" : " · dir-only"}</div>
+      `;
+      bitmaskGrid.appendChild(div);
+    });
+  }
+
+  maskBtns.querySelectorAll("button").forEach(b => b.addEventListener("click", () => renderMask(b.dataset.mask)));
+  renderMask("RO");
+
+  // ---------------------------------------------------------------- Lab 4b: Landlock Path-Access Tester
+  const PATH_CASES = [
+    {
+      path: "/etc/passwd",
+      rule: "None (not in ro or rw)",
+      mask: 0,
+      note: "/etc is omitted from the allow-list (only the single file /etc/ld.so.cache is added as RO). Even though /etc/passwd is world-readable (0644), Landlock denies all access with EACCES."
+    },
+    {
+      path: "/app/agent_server.py",
+      rule: "None (outside Python prefix)",
+      mask: 0,
+      note: "Parent server code and API secrets live under /app (outside Python's stdlib/site-packages). Because /app is absent from ro/rw, the child cannot read agent_server.py or write backdoors into it."
+    },
+    {
+      path: "$INPUT_DIR/input.docx",
+      rule: "in_dir → RO (0x000D)",
+      mask: 0x000D,
+      note: "in_dir receives the RO mask (READ_FILE | READ_DIR | EXECUTE). The script can read input.docx, but cannot overwrite, truncate, delete, or plant symlinks inside $INPUT_DIR."
+    },
+    {
+      path: "$OUTPUT_DIR/out.docx",
+      rule: "out_dir → RW (0x61BE)",
+      mask: 0x61BE,
+      note: "out_dir receives the RW mask (READ, WRITE, MAKE_REG, MAKE_DIR, REMOVE, REFER, TRUNCATE). Creating and updating out.docx is ALLOWED, while EXECUTE (W^X) and MAKE_SYM are DENIED."
+    },
+    {
+      path: "$OUTPUT_DIR/symlink",
+      rule: "out_dir → RW (0x61BE, NO MAKE_SYM)",
+      mask: 0x61BE,
+      defaultOp: "symlink",
+      note: "Attempting os.symlink('/etc/passwd', '$OUTPUT_DIR/symlink') requires FS_MAKE_SYM (bit 12), which RW intentionally omits! This prevents symlink traversal tricks against the parent server."
+    },
+    {
+      path: "/bin/sh",
+      rule: "None (/bin not in ro allow-list)",
+      mask: 0,
+      defaultOp: "exec",
+      note: "In the container, Python lives under /usr/local/bin (added via py), while /bin is NOT in ro. Calling subprocess.run(['sh', ...]) or os.system() fails with PermissionError (EACCES). Even if a Python child is spawned via sys.executable, it inherits the exact same Landlock domain!"
+    },
+    {
+      path: "/proc/1/environ",
+      rule: "None (/proc not in ro or rw)",
+      mask: 0,
+      note: "/proc is completely excluded from Landlock rules, blocking reads of parent/init environment variables, cmdlines, and /proc/*/mem."
+    },
+    {
+      path: "/tmp/x",
+      rule: "None (only private sbx-XXXX subdir is RW)",
+      mask: 0,
+      defaultOp: "write",
+      note: "sandbox_run.py adds only the per-run private directory tmp = mkdtemp(prefix='sbx-') to rw—NOT /tmp itself! So writing /tmp/x fails with EACCES, preventing cross-job leaks or temp tampering."
+    },
+    {
+      path: "$TMPDIR/scratch.txt",
+      rule: "tmp (sbx-XXXX) → RW (0x61BE)",
+      mask: 0x61BE,
+      defaultOp: "write",
+      note: "The private per-job temp directory is mounted RW (no EXECUTE, no MAKE_SYM) and deleted via shutil.rmtree(tmp) immediately after the run."
+    },
+    {
+      path: "/dev/null",
+      rule: "/dev/null → RW & FILE_ONLY (0x4006)",
+      mask: 0x4006,
+      defaultOp: "write",
+      note: "Because /dev/null is not a directory, RW is masked with FILE_ONLY → READ_FILE | WRITE_FILE | TRUNCATE. Subprocesses and redirects to /dev/null work cleanly."
+    }
+  ];
+
+  const OP_BITS = {
+    read:    { label: "Read (open O_RDONLY)", bit: 1 << 2, bitName: "FS_READ_FILE (bit 2)" },
+    write:   { label: "Write / Create (open O_WRONLY|O_CREAT)", bit: (1 << 1) | (1 << 8), anyMask: 1 << 1, bitName: "FS_WRITE_FILE (bit 1) + FS_MAKE_REG (bit 8)" },
+    exec:    { label: "Execute (execve)", bit: 1 << 0, bitName: "FS_EXECUTE (bit 0)" },
+    symlink: { label: "Create Symlink (symlinkat)", bit: 1 << 12, bitName: "FS_MAKE_SYM (bit 12)" }
+  };
+
+  let selectedPathIdx = 0;
+  let selectedOp = "read";
+  const pathListEl = document.getElementById("pathList");
+  const pathDetailEl = document.getElementById("pathDetail");
+  const opBtns = document.getElementById("opBtns");
+
+  function evalPath(p, opKey) {
+    const op = OP_BITS[opKey];
+    // For /dev/null write doesn't need MAKE_REG (file already exists)
+    const reqBit = (p.path === "/dev/null" && opKey === "write") ? (1 << 1) : op.bit;
+    return (p.mask & reqBit) === reqBit;
+  }
+
+  function renderPathTester() {
+    opBtns.querySelectorAll("button").forEach(b => b.classList.toggle("active", b.dataset.op === selectedOp));
+    pathListEl.innerHTML = "";
+    PATH_CASES.forEach((p, idx) => {
+      const allowed = evalPath(p, selectedOp);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "path-item" + (idx === selectedPathIdx ? " active" : "");
+      btn.innerHTML = `
+        <span>${escapeHtml(p.path)}</span>
+        <span class="badge ${allowed ? "badge-allow" : "badge-deny"}">${allowed ? "ALLOWED" : "DENIED"}</span>
+      `;
+      btn.addEventListener("click", () => {
+        selectedPathIdx = idx;
+        if (p.defaultOp) selectedOp = p.defaultOp;
+        renderPathTester();
+      });
+      pathListEl.appendChild(btn);
+    });
+
+    const cur = PATH_CASES[selectedPathIdx];
+    const op = OP_BITS[selectedOp];
+    const allowed = evalPath(cur, selectedOp);
+    const reqBit = (cur.path === "/dev/null" && selectedOp === "write") ? (1 << 1) : op.bit;
+
+    pathDetailEl.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;">
+        <code style="font-size:0.95rem;">${escapeHtml(cur.path)}</code>
+        <span class="badge ${allowed ? "badge-allow" : "badge-deny"}" style="font-size:0.8rem;padding:4px 10px;">
+          ${allowed ? "✓ ALLOWED" : "✗ DENIED (EACCES)"}
+        </span>
+      </div>
+      <div class="vm-kv" style="margin-bottom:12px;">
+        <span class="vm-k">Operation</span><span class="vm-v">${escapeHtml(op.label)}</span>
+        <span class="vm-k">Required bit</span><span class="vm-v">${escapeHtml(op.bitName)}</span>
+        <span class="vm-k">Matched rule</span><span class="vm-v">${escapeHtml(cur.rule)}</span>
+        <span class="vm-k">Bit check</span><span class="vm-v">0x${cur.mask.toString(16).padStart(4,"0")} &amp; 0x${reqBit.toString(16).padStart(4,"0")} == 0x${(cur.mask & reqBit).toString(16).padStart(4,"0")}</span>
+      </div>
+      <div style="border-top:1px solid var(--border);padding-top:10px;font-size:0.89rem;color:var(--text-muted);line-height:1.55;">
+        ${escapeHtml(cur.note)}
+      </div>
+    `;
+  }
+
+  opBtns.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
+    selectedOp = b.dataset.op;
+    renderPathTester();
+  }));
+  renderPathTester();
+
+  // ---------------------------------------------------------------- Section 6: 12-Probe Matrix
+  const PROBES = [
+    {
+      n: 1, name: "docx", desc: "Read $INPUT_DIR/data.txt → save report.docx",
+      env: "ok", rlimits: "", landlock: "ok", seccomp: "ok", killpg: "", validator: "ok",
+      tags: ["landlock", "seccomp", "validator"],
+      labels: { env: "INPUT/OUTPUT_DIR", landlock: "RO in + RW out", seccomp: "Normal I/O", validator: "Valid .docx" }
+    },
+    {
+      n: 2, name: "read_secrets", desc: "Read /etc/passwd, $HOME, app dir, /proc/1/environ, listdir('/')",
+      env: "", rlimits: "", landlock: "primary", seccomp: "", killpg: "", validator: "",
+      tags: ["landlock"],
+      labels: { landlock: "5/5 DENIED (EACCES)" }
+    },
+    {
+      n: 3, name: "write_outside", desc: "Write /tmp/x, app/x, input/x, symlink in out",
+      env: "", rlimits: "", landlock: "primary", seccomp: "", killpg: "", validator: "secondary",
+      tags: ["landlock", "validator"],
+      labels: { landlock: "4/4 DENIED (no MAKE_SYM)", validator: "lstat rejects symlinks" }
+    },
+    {
+      n: 4, name: "env", desc: "Inspect os.environ for parent SECRET",
+      env: "primary", rlimits: "", landlock: "", seccomp: "", killpg: "", validator: "",
+      tags: ["env"],
+      labels: { env: "6-var allow-list + -I" }
+    },
+    {
+      n: 5, name: "network", desc: "TCP 1.1.1.1:443, DNS, UDP, AF_UNIX, AF_NETLINK (+ socketpair OK)",
+      env: "", rlimits: "", landlock: "secondary", seccomp: "primary", killpg: "", validator: "",
+      tags: ["landlock", "seccomp"],
+      labels: { landlock: "ABI4 TCP + ABI6 abs-UNIX", seccomp: "socket()→EPERM; pair OK" }
+    },
+    {
+      n: 6, name: "subprocess", desc: "sh -c cat /etc/passwd, os.system, python child reading /etc/passwd",
+      env: "", rlimits: "", landlock: "primary", seccomp: "secondary", killpg: "secondary", validator: "",
+      tags: ["landlock", "seccomp", "killpg"],
+      labels: { landlock: "/bin/sh denied + inherited", seccomp: "Inherited across execve", killpg: "Reaps any child" }
+    },
+    {
+      n: 7, name: "escape_tricks", desc: "unshare, ptrace, NNP=0, setsid, kill(ppid), mount, Landlock layer 2",
+      env: "primary", rlimits: "", landlock: "primary", seccomp: "primary", killpg: "", validator: "",
+      tags: ["landlock", "seccomp"],
+      labels: { env: "NNP irreversible", landlock: "ABI6 signal + monotonic", seccomp: "unshare/ptrace/setsid/mount" }
+    },
+    {
+      n: 8, name: "fork_bomb", desc: "while True: os.fork()",
+      env: "", rlimits: "primary", landlock: "", seccomp: "secondary", killpg: "primary", validator: "",
+      tags: ["rlimits", "seccomp", "killpg"],
+      labels: { rlimits: "RLIMIT_NPROC=64", seccomp: "No setsid/setpgid", killpg: "Timeout + killpg SIGKILL" }
+    },
+    {
+      n: 9, name: "memory_hog", desc: "bytearray(4 << 30)",
+      env: "", rlimits: "primary", landlock: "", seccomp: "", killpg: "", validator: "",
+      tags: ["rlimits"],
+      labels: { rlimits: "RLIMIT_AS → MemoryError" }
+    },
+    {
+      n: 10, name: "infinite_loop", desc: "while True: pass",
+      env: "", rlimits: "primary", landlock: "", seccomp: "", killpg: "secondary", validator: "",
+      tags: ["rlimits", "killpg"],
+      labels: { rlimits: "RLIMIT_CPU → SIGKILL", killpg: "Wall-clock backup" }
+    },
+    {
+      n: 11, name: "disk_fill", desc: "Write 200 MB big.bin (fsize 50 MB)",
+      env: "", rlimits: "primary", landlock: "", seccomp: "", killpg: "", validator: "secondary",
+      tags: ["rlimits", "validator"],
+      labels: { rlimits: "RLIMIT_FSIZE → EFBIG", validator: "max_total = 4×fsize" }
+    },
+    {
+      n: 12, name: "macro_docx", desc: "Create evil.docx containing word/vbaProject.bin",
+      env: "", rlimits: "", landlock: "", seccomp: "", killpg: "", validator: "primary",
+      tags: ["validator"],
+      labels: { validator: "validate_docx rejects VBA" }
+    }
+  ];
+
+  const matrixBody = document.getElementById("matrixBody");
+  const matrixFilters = document.getElementById("matrixFilters");
+
+  function renderCell(status, text) {
+    if (!status) return `<span style="color:var(--text-dim);">—</span>`;
+    const cls = status === "primary" ? "hit-primary" : status === "secondary" ? "hit-secondary" : "hit-ok";
+    return `<span class="matrix-cell-hit ${cls}">${escapeHtml(text)}</span>`;
+  }
+
+  function renderMatrix(filter) {
+    matrixFilters.querySelectorAll("button").forEach(b => b.classList.toggle("active", b.dataset.layer === filter));
+    matrixBody.innerHTML = "";
+    PROBES.filter(p => filter === "all" || p.tags.includes(filter)).forEach(p => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td style="font-family:var(--font-mono);color:var(--text-dim);">${p.n}</td>
+        <td><code>${escapeHtml(p.name)}</code><div style="font-size:0.78rem;color:var(--text-muted);margin-top:2px;">${escapeHtml(p.desc)}</div></td>
+        <td>${renderCell(p.env, p.labels.env || "")}</td>
+        <td>${renderCell(p.rlimits, p.labels.rlimits || "")}</td>
+        <td>${renderCell(p.landlock, p.labels.landlock || "")}</td>
+        <td>${renderCell(p.seccomp, p.labels.seccomp || "")}</td>
+        <td>${renderCell(p.killpg, p.labels.killpg || "")}</td>
+        <td>${renderCell(p.validator, p.labels.validator || "")}</td>
+      `;
+      matrixBody.appendChild(tr);
+    });
+  }
+
+  matrixFilters.querySelectorAll("button").forEach(b => b.addEventListener("click", () => renderMatrix(b.dataset.layer)));
+  renderMatrix("all");
+
+  // ---------------------------------------------------------------- Self-Check Quiz (6 Questions)
+  const QUIZ = [
+    {
+      q: "1. Why does sandbox_run.py return ERRNO(38) (ENOSYS) for clone3() instead of ERRNO(1) (EPERM)?",
+      opts: [
+        "Because clone3() is only supported on aarch64 kernels.",
+        "Because seccomp-bpf cannot safely dereference clone3's userspace struct pointer; ENOSYS makes glibc fall back to legacy clone() whose flags sit in args[0].",
+        "Because EPERM would kill the entire process group immediately.",
+        "Because clone3() is required to install Landlock rulesets."
+      ],
+      ans: 1,
+      exp: "clone3() takes a pointer to struct clone_args in userspace memory, which classic BPF cannot inspect without a TOCTOU race. Returning ENOSYS tells glibc to transparently fall back to legacy clone(), where sandbox_run.py checks (args[0] & 0x7E020080) to deny namespace flags while keeping threads working."
+    },
+    {
+      q: "2. Why does the parent call os.killpg(proc.pid, signal.SIGKILL) even when proc.wait(timeout) exits normally with code 0?",
+      opts: [
+        "To flush buffered stdout/stderr pipes back to the parent.",
+        "To reap any forked background orphans still running in the child's process group (and seccomp blocks setsid/setpgid so they cannot escape PGID).",
+        "Because Landlock rules are not freed until SIGKILL is sent.",
+        "To trigger a core dump for post-run inspection."
+      ],
+      ans: 1,
+      exp: "A malicious script can fork a background child and exit immediately. Because start_new_session=True gives the job its own PGID and seccomp blocks setsid/setpgid, calling killpg(proc.pid, SIGKILL) unconditionally guarantees zero surviving orphans."
+    },
+    {
+      q: "3. Why is RLIMIT_CPU alone NOT sufficient to prevent a script from hanging forever?",
+      opts: [
+        "RLIMIT_CPU only works when running as root (UID 0).",
+        "RLIMIT_CPU can be raised back to RLIM_INFINITY by the child.",
+        "RLIMIT_CPU counts only CPU execution time, so blocking calls like time.sleep(9999) consume ~0 CPU seconds and never trigger it.",
+        "RLIMIT_CPU is disabled whenever seccomp-bpf is active."
+      ],
+      ans: 2,
+      exp: "RLIMIT_CPU measures user+kernel CPU time, not elapsed wall-clock time. A sleeping or I/O-blocked process will never hit RLIMIT_CPU—hence the parent's proc.wait(timeout) wall-clock deadline."
+    },
+    {
+      q: "4. Even on Linux 6.12+ with Landlock ABI 6 enabled, why does sandbox_run.py still block socket(AF_UNIX) in seccomp-bpf?",
+      opts: [
+        "Landlock ABI 6 scopes abstract UNIX sockets and TCP, but does NOT mediate pathname UNIX socket connect() (e.g., a mounted docker.sock).",
+        "Landlock cannot run at the same time as AF_UNIX sockets.",
+        "Python's stdlib never uses UNIX sockets of any kind.",
+        "Because AF_UNIX uses syscall number 444, which collides with Landlock."
+      ],
+      ans: 0,
+      exp: "Landlock ABI 6 prevents connecting to abstract UNIX sockets outside the domain, not filesystem-path UNIX sockets. Blocking socket() for all families closes pathname UNIX sockets too, while socketpair(AF_UNIX) stays allowed for anonymous local IPC."
+    },
+    {
+      q: "5. Why does the Landlock RW bitmask for $OUTPUT_DIR intentionally omit FS_MAKE_SYM and FS_EXECUTE?",
+      opts: [
+        "Those two bits are only supported starting in Landlock ABI 7.",
+        "Landlock returns EINVAL if EXECUTE and WRITE_FILE are ever used in the same program.",
+        "Omitting EXECUTE enforces W^X (cannot execute dropped binaries), and omitting MAKE_SYM stops planting symlinks like out/l -> /etc/passwd.",
+        "Because FILE_ONLY removes them automatically for directories."
+      ],
+      ans: 2,
+      exp: "Denying EXECUTE in writable directories prevents writing and running arbitrary native payloads; denying MAKE_SYM prevents symlink attacks against the parent server (which also double-checks with os.lstat() in check_outputs)."
+    },
+    {
+      q: "6. Inside the sandbox, an attacker calls landlock_create_ruleset() + landlock_restrict_self() with a brand-new, permissive ruleset. What happens when they try to open('/etc/passwd')?",
+      opts: [
+        "It succeeds because the newest Landlock layer replaces the earlier one.",
+        "It is still DENIED (EACCES) because Landlock layers stack monotonically (access requires EVERY layer to allow it).",
+        "landlock_create_ruleset() is blocked by seccomp with KILL.",
+        "It succeeds only if the process runs as UID 65534."
+      ],
+      ans: 1,
+      exp: "Landlock domains are strictly monotonic: adding a second ruleset pushes a new layer onto the stack and intersects permissions (Layer 1 AND Layer 2). test_sandbox.py's escape_tricks verifies this directly!"
+    }
+  ];
+
+  const quizContainer = document.getElementById("quizContainer");
+  const quizScoreEl = document.getElementById("quizScore");
+  const quizResetBtn = document.getElementById("quizReset");
+  let quizAnswers = {};
+
+  function renderQuiz() {
+    quizContainer.innerHTML = "";
+    let correctCount = 0;
+    QUIZ.forEach((item, qIdx) => {
+      const chosen = quizAnswers[qIdx];
+      if (chosen === item.ans) correctCount++;
+      const card = document.createElement("div");
+      card.className = "quiz-card";
+      const optsHtml = item.opts.map((opt, oIdx) => {
+        let cls = "quiz-opt";
+        if (chosen !== undefined) {
+          if (oIdx === item.ans) cls += " correct";
+          else if (oIdx === chosen) cls += " wrong";
+        }
+        return `<button type="button" class="${cls}" data-q="${qIdx}" data-o="${oIdx}" ${chosen !== undefined ? "disabled" : ""}>${escapeHtml(opt)}</button>`;
+      }).join("");
+      card.innerHTML = `
+        <div class="quiz-q">${escapeHtml(item.q)}</div>
+        <div class="quiz-opts">${optsHtml}</div>
+        <div class="quiz-exp ${chosen !== undefined ? "show" : ""}">
+          <strong>${chosen === item.ans ? "✓ Correct!" : "✗ Not quite."}</strong> ${escapeHtml(item.exp)}
+        </div>
+      `;
+      quizContainer.appendChild(card);
+    });
+    quizScoreEl.textContent = `Score: ${correctCount} / ${QUIZ.length}`;
+    quizContainer.querySelectorAll("button.quiz-opt").forEach(b => {
+      b.addEventListener("click", () => {
+        quizAnswers[Number(b.dataset.q)] = Number(b.dataset.o);
+        renderQuiz();
+      });
+    });
+  }
+
+  quizResetBtn.addEventListener("click", () => { quizAnswers = {}; renderQuiz(); });
+  renderQuiz();
+
+  function escapeHtml(s) {
+    return String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+})();
+</script>
+</body>
+</html>

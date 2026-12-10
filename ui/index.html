@@ -302,6 +302,28 @@
     font-size: 13px;
   }
   .hidden { display: none !important; }
+  .seg {
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    background: #f1f5f9;
+  }
+  .seg button {
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    padding: 5px 12px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .seg button.active {
+    background: var(--accent);
+    color: #fff;
+  }
+  .seg button.active.xlsx {
+    background: #15803d;
+  }
 </style>
 </head>
 <body>
@@ -321,7 +343,13 @@
 <main>
   <section>
     <div class="card">
-      <h2>New Document Job</h2>
+      <h2>
+        <span>New Job</span>
+        <span class="seg" id="fmtToggle">
+          <button type="button" data-fmt="docx" class="active">Word (.docx)</button>
+          <button type="button" data-fmt="xlsx">Excel (.xlsx)</button>
+        </span>
+      </h2>
       <div class="chips" id="presets"></div>
 
       <form id="jobForm">
@@ -330,13 +358,13 @@
           <span id="charCount" class="muted">0 / 20000</span>
         </div>
         <textarea id="instruction" maxlength="20000" required
-          placeholder="Describe the .docx to create, or how to modify the uploaded .docx..."></textarea>
+          placeholder="Describe the .docx or .xlsx to create, or how to modify the uploaded file..."></textarea>
 
-        <label>Input .docx (optional — leave empty to create a new document)</label>
+        <label id="fileLabel">Input .docx / .xlsx (optional — leave empty to create a new file)</label>
         <div id="dropzone" class="dropzone" tabindex="0">
-          Drop a <strong>.docx</strong> file here or click to browse (max 20 MB)
+          Drop a <strong>.docx</strong> or <strong>.xlsx</strong> file here or click to browse (max 20 MB)
         </div>
-        <input id="fileInput" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="hidden">
+        <input id="fileInput" type="file" accept=".docx,.xlsx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="hidden">
         <div id="fileRow" class="file-row hidden">
           <span id="fileMeta"></span>
           <button id="clearFile" type="button">Remove</button>
@@ -381,7 +409,7 @@
     </h2>
 
     <div id="emptyState" class="empty">
-      Submit a job on the left to watch live LLM steps, sandboxed Python runs, validation checks, and download the generated <code>.docx</code>.
+      Submit a Word or Excel job on the left to watch live LLM steps, sandboxed Python runs, validation checks, and download the generated <code>.docx</code> or <code>.xlsx</code>.
     </div>
 
     <div id="jobView" class="hidden">
@@ -406,33 +434,59 @@
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
-  const PRESETS = [
-    {
-      label: "VPN Memo",
-      text: "Create a one-page internal memo announcing scheduled VPN maintenance on Saturday from 02:00 to 04:00 UTC. Include a Title, To/From/Date/Subject block, a short impact summary, and a bulleted checklist of what employees should do beforehand."
-    },
-    {
-      label: "Invoice Table",
-      text: "Create a clean professional invoice from Northwind Services to Globex Ltd for invoice #2026-042. Include a 4-column table (Description, Qty, Unit Price, Total) with 3 line items, bold shaded header row, subtotal, 20% VAT, and grand total."
-    },
-    {
-      label: "Multi-page Report",
-      text: "Create a 3-section quarterly operations report with a title page, a Table of Contents field, a summary table of metrics, page numbers in the footer (Page X of Y), and a landscape final section for the full KPI table."
-    },
-    {
-      label: "Modify: Replace Name",
-      text: "Replace every occurrence of Acme Corp with Globex Ltd throughout the document, including tables, headers, and footers, while preserving existing text formatting."
-    },
-    {
-      label: "Modify: Add Exec Summary",
-      text: "Add a concise 'Executive Summary' (Heading 1) at the very beginning of the document summarizing the key points in 3 bullet points, and add a page break after it."
-    }
-  ];
+  const PRESETS = {
+    docx: [
+      {
+        label: "VPN Memo",
+        text: "Create a one-page internal memo announcing scheduled VPN maintenance on Saturday from 02:00 to 04:00 UTC. Include a Title, To/From/Date/Subject block, a short impact summary, and a bulleted checklist of what employees should do beforehand."
+      },
+      {
+        label: "Invoice Table",
+        text: "Create a clean professional invoice from Northwind Services to Globex Ltd for invoice #2026-042. Include a 4-column table (Description, Qty, Unit Price, Total) with 3 line items, bold shaded header row, subtotal, 20% VAT, and grand total."
+      },
+      {
+        label: "Multi-page Report",
+        text: "Create a 3-section quarterly operations report with a title page, a Table of Contents field, a summary table of metrics, page numbers in the footer (Page X of Y), and a landscape final section for the full KPI table."
+      },
+      {
+        label: "Modify: Replace Name",
+        text: "Replace every occurrence of Acme Corp with Globex Ltd throughout the document, including tables, headers, and footers, while preserving existing text formatting."
+      },
+      {
+        label: "Modify: Add Exec Summary",
+        text: "Add a concise 'Executive Summary' (Heading 1) at the very beginning of the document summarizing the key points in 3 bullet points, and add a page break after it."
+      }
+    ],
+    xlsx: [
+      {
+        label: "Monthly Budget",
+        text: "Create a 2-sheet Excel workbook ('Summary' and 'Expenses') tracking a monthly household budget across 6 categories (Housing, Groceries, Transport, Utilities, Dining, Savings) with Planned, Actual, and Variance (=Planned-Actual) columns, a Total row using SUM formulas, currency formatting, styled headers, freeze panes, and conditional formatting highlighting negative variances in red."
+      },
+      {
+        label: "Sales + Bar Chart",
+        text: "Create a quarterly sales report spreadsheet with columns Region, Product, Units, Unit Price, and Revenue (=C*D) for 6 rows, formatted as an Excel Table with a SUM total row, currency formatting, AutoFilter, and a column bar chart of Revenue by Region."
+      },
+      {
+        label: "KPI Dashboard",
+        text: "Create a 2-sheet KPI workbook ('Dashboard' and 'Monthly Data') with 6 months of Revenue, Costs, Profit (=Revenue-Costs), and Margin (=Profit/Revenue as %). On 'Dashboard', reference totals and averages from 'Monthly Data' with formulas and add a line chart of Revenue and Profit."
+      },
+      {
+        label: "Modify: Add Totals & Sort",
+        text: "Add a Total column using formulas, sort the data rows by Total descending, append a bold SUM summary row at the bottom, style the header row, freeze the top row, and autofit all columns."
+      },
+      {
+        label: "Modify: Replace Company",
+        text: "Replace every occurrence of Acme Corp with Globex Ltd across all sheets without altering any formulas."
+      }
+    ]
+  };
 
   const state = {
+    format: "docx",
     file: null,
     jobs: [],
     activeId: null,
+    activeFormat: "docx",
     pollTimer: null,
     authRequired: true,
   };
@@ -457,18 +511,34 @@
     $("toggleToken").textContent = show ? "Hide" : "Show";
   });
 
-  // Render preset chips
-  for (const p of PRESETS) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "chip";
-    b.textContent = p.label;
-    b.addEventListener("click", () => {
-      $("instruction").value = p.text;
-      updateCharCount();
-    });
-    $("presets").appendChild(b);
+  function setFormat(fmt) {
+    state.format = fmt === "xlsx" ? "xlsx" : "docx";
+    for (const btn of $("fmtToggle").querySelectorAll("button")) {
+      const on = btn.dataset.fmt === state.format;
+      btn.classList.toggle("active", on);
+      btn.classList.toggle("xlsx", on && state.format === "xlsx");
+    }
+    renderPresets();
   }
+  for (const btn of $("fmtToggle").querySelectorAll("button")) {
+    btn.addEventListener("click", () => setFormat(btn.dataset.fmt));
+  }
+
+  function renderPresets() {
+    $("presets").replaceChildren();
+    for (const p of PRESETS[state.format]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip";
+      b.textContent = p.label;
+      b.addEventListener("click", () => {
+        $("instruction").value = p.text;
+        updateCharCount();
+      });
+      $("presets").appendChild(b);
+    }
+  }
+  renderPresets();
 
   function apiBase() {
     return $("baseUrl").value.trim().replace(/\/+$/, "");
@@ -490,6 +560,9 @@
       $("fileInput").value = "";
       return;
     }
+    const lower = state.file.name.toLowerCase();
+    if (lower.endsWith(".xlsx")) setFormat("xlsx");
+    else if (lower.endsWith(".docx")) setFormat("docx");
     const mb = (state.file.size / (1024 * 1024)).toFixed(2);
     $("fileMeta").textContent = `${state.file.name} (${mb} MB)`;
     $("fileRow").classList.remove("hidden");
@@ -562,11 +635,12 @@
       if (state.file) {
         const fd = new FormData();
         fd.append("instruction", instruction);
+        fd.append("format", state.format);
         if (model) fd.append("model", model);
         fd.append("file", state.file, state.file.name);
         opts.body = fd;
       } else {
-        const body = { instruction };
+        const body = { instruction, format: state.format };
         if (model) body.model = model;
         opts.headers["Content-Type"] = "application/json";
         opts.body = JSON.stringify(body);
@@ -579,6 +653,7 @@
       }
       state.jobs.unshift({
         id: data.id,
+        format: data.format || state.format,
         status: data.status || "queued",
         instruction,
         has_input: !!state.file,
@@ -611,7 +686,8 @@
 
       const txt = document.createElement("span");
       txt.className = "hist-text";
-      txt.textContent = (j.has_input ? "[edit] " : "[new] ") + j.instruction;
+      const fmtTag = (j.format || "docx").toUpperCase();
+      txt.textContent = `[${fmtTag} ${j.has_input ? "edit" : "new"}] ${j.instruction}`;
 
       const st = document.createElement("span");
       st.className = "pill " + j.status;
@@ -664,11 +740,12 @@
         const d = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
         throw new Error(d.error || `HTTP ${r.status}`);
       }
+      const ext = state.activeFormat || "docx";
       const blob = await r.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `docx-builder-${state.activeId.slice(0, 8)}.docx`;
+      a.download = `docx-builder-${state.activeId.slice(0, 8)}.${ext}`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -712,15 +789,18 @@
   }
 
   function renderJob(job) {
+    const fmt = job.format || "docx";
+    state.activeFormat = fmt;
     $("emptyState").classList.add("hidden");
     $("jobView").classList.remove("hidden");
     $("refreshBtn").classList.remove("hidden");
+    $("downloadBtn").textContent = `Download output.${fmt}`;
     $("downloadBtn").classList.toggle("hidden", job.status !== "done");
 
     $("jobStatus").className = "pill " + job.status;
     $("jobStatus").textContent = job.status;
     $("jobIdText").textContent = job.id;
-    $("jobMode").textContent = job.has_input ? "Modify upload" : "Create new";
+    $("jobMode").textContent = `${fmt.toUpperCase()} • ${job.has_input ? "Modify upload" : "Create new"}`;
 
     const u = job.usage || {};
     const totalRuns = (job.steps || []).reduce((n, s) => n + (s.runs ? s.runs.length : 0), 0);

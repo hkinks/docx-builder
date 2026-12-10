@@ -1,0 +1,13 @@
+{
+ "id": "xlsx_mod_chart_and_filter",
+ "category": "modify_xlsx",
+ "format": "xlsx",
+ "input": "sales_xlsx",
+ "instruction": "Enable AutoFilter on the Sales table, freeze the top row, add a column chart of Units by Region, and add a review comment on cell C2 mentioning 'verify'.",
+ "checks": [
+  {"type": "xlsx_auto_filter", "sheet": "Sales"},
+  {"type": "xlsx_freeze_panes", "sheet": "Sales"},
+  {"type": "xlsx_has_chart", "min": 1, "sheet": "Sales"},
+  {"type": "xlsx_comments", "min": 1, "contains": "verify", "sheet": "Sales"}
+ ]
+}

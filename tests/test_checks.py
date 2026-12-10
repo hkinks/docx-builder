@@ -7,7 +7,9 @@ sys.path[:0] = [HERE, os.path.join(HERE, "..", "sandbox_lib")]
 import docx
 from docx.enum.section import WD_ORIENT
 from docx.shared import Cm, RGBColor
+import openpyxl
 from docxhelpers import *
+import xlsxhelpers as xh
 import checks, fixtures
 
 d = docx.Document()
@@ -105,7 +107,62 @@ for c, e_ok, e_bad in [({"type": "status", "expected": ["done"]}, True, False),
     ok = r1 == e_ok and r2 == e_bad
     failed += not ok
     print(f"{'ok ' if ok else 'BAD'} {c['type']:<22} ok-job={r1} bad-job={r2}")
-untested = set(checks.CHECKS) - {c["type"] for c, *_ in CASES} - {"status", "log_absent", "run_checks"}
+
+# Excel (.xlsx) helpers + checks self-test
+wb = openpyxl.Workbook()
+ws = wb.active; ws.title = "Sales"
+ws.append(["Region", "Units", "Price", "Total"])
+for i, (reg, u, pr) in enumerate([("Acme Corp North", 10, 25.5), ("South", 5, 40.0)], start=2):
+    ws.append([reg, u, pr, f"=B{i}*C{i}"])
+xh.append_summary_row(ws, label="Total", cols=["B", "D"], start_row=2, end_row=3)
+xh.style_header_row(ws, row=1)
+xh.set_cell_fill(ws["A2"], "D9E2F3")
+xh.set_range_borders(ws, "A1:D4")
+xh.format_range(ws, "C2:D4", "#,##0.00")
+ws.freeze_panes = "A2"
+ws.auto_filter.ref = "A1:D3"
+xh.add_table(ws, "A1:D3", name="SalesTbl")
+xh.add_bar_chart(ws, data_ref="D1:D3", cats_ref="A2:A3", title="Sales", anchor="F2")
+xh.add_line_chart(ws, data_ref="B1:B3", cats_ref="A2:A3", title="Units", anchor="F18")
+xh.add_highlight_rule(ws, "D2:D3", "greaterThan", "200")
+xh.add_comment(ws["D2"], "Verify Q1 figure")
+xh.set_print_setup(ws, landscape=True)
+xh.autofit_columns(ws)
+wb2 = wb.create_sheet("Notes")
+wb2["A1"] = "Prepared for Acme Corp"
+assert xh.replace_everywhere(wb, "Acme Corp", "Globex Ltd") == 2
+assert len(xh.find_cells(ws, contains="Globex")) == 1
+xpath = os.path.join(tempfile.mkdtemp(), "good.xlsx")
+wb.save(xpath)
+assert len(xh.outline(xpath)["sheets"]) == 2
+good_wb, blank_wb = openpyxl.load_workbook(xpath, data_only=False), openpyxl.Workbook()
+
+XLSX_CASES = [
+    ({"type": "xlsx_sheet_count", "min": 2, "max": 5}, True, False),
+    ({"type": "xlsx_sheet_names", "names": ["Sales", "Notes"]}, True, False),
+    ({"type": "xlsx_text_present", "text": "Globex Ltd"}, True, False),
+    ({"type": "xlsx_text_absent", "text": "Acme Corp"}, True, True),
+    ({"type": "xlsx_cell", "cell": "A1", "value": "Region", "sheet": "Sales"}, True, False),
+    ({"type": "xlsx_formula", "pattern": r"SUM\(", "cell": "D4", "sheet": "Sales"}, True, False),
+    ({"type": "xlsx_min_rows", "n": 4, "sheet": "Sales"}, True, False),
+    ({"type": "xlsx_min_cols", "n": 4, "sheet": "Sales"}, True, False),
+    ({"type": "xlsx_has_chart", "min": 2, "sheet": "Sales"}, True, False),
+    ({"type": "xlsx_has_table", "min": 1, "sheet": "Sales"}, True, False),
+    ({"type": "xlsx_header_styled", "row": 1, "sheet": "Sales"}, True, False),
+    ({"type": "xlsx_freeze_panes", "sheet": "Sales"}, True, False),
+    ({"type": "xlsx_auto_filter", "sheet": "Sales"}, True, False),
+    ({"type": "xlsx_conditional_format", "min": 1, "sheet": "Sales"}, True, False),
+    ({"type": "xlsx_number_format", "pattern": r"#,##0\.00", "cell": "D4", "sheet": "Sales"}, True, False),
+    ({"type": "xlsx_comments", "min": 1, "contains": "verify"}, True, False),
+]
+for c, exp_good, exp_blank in XLSX_CASES:
+    g = checks.run_checks([c], good_wb, job_ok)[0]
+    b = checks.run_checks([c], blank_wb, job_ok)[0]
+    ok = g["ok"] == exp_good and b["ok"] == exp_blank
+    failed += not ok
+    print(f"{'ok ' if ok else 'BAD'} {c['type']:<22} good={g['ok']} ({g['detail']}) blank={b['ok']}")
+
+untested = set(checks.CHECKS) - {c["type"] for c, *_ in CASES + XLSX_CASES} - {"status", "log_absent", "run_checks"}
 print("check types without self-test:", sorted(untested) or "none")
 fx = fixtures.build(tempfile.mkdtemp())
 print("fixtures build:", sorted(fx))

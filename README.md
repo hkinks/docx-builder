@@ -1,6 +1,6 @@
 # docx-builder
 
-Create or edit Word documents (`.docx`) using natural-language instructions. An LLM writes `python-docx` code to fulfill your request, and the server runs that code inside a locked-down Linux child process with **no network access, no secrets, and strict filesystem/resource limits**—inside an ordinary unprivileged container (no VM, no root, no extra capabilities).
+Create or edit Word documents (`.docx`) and Excel workbooks (`.xlsx`) using natural-language instructions. An LLM writes `python-docx` or `openpyxl` code to fulfill your request, and the server runs that code inside a locked-down Linux child process with **no network access, no secrets, and strict filesystem/resource limits**—inside an ordinary unprivileged container (no VM, no root, no extra capabilities).
 
 - **Architecture & flow diagrams:** [docs/architecture.png](docs/architecture.png) ([draw.io](docs/architecture.drawio)) · [docs/flow.png](docs/flow.png) ([draw.io](docs/flow.drawio))
 - **Plan & specification:** [docs/plan.md](docs/plan.md) · [docs/spec.md](docs/spec.md)
@@ -25,33 +25,28 @@ Create or edit Word documents (`.docx`) using natural-language instructions. An 
 
 ---
 
-## How `.docx` Files Are Created and Edited
+## How `.docx` and `.xlsx` Files Are Created and Edited
 
-A `.docx` file is a **ZIP archive** (Open Packaging Conventions) containing XML documents—chiefly `[Content_Types].xml`, `word/document.xml` (body paragraphs and tables), styles, numbering definitions, headers/footers, comments, and relationships. Instead of asking an LLM to emit raw XML or fragile Markdown conversions, `docx-builder` has the model write real Python scripts using **`python-docx` 1.2.0**, **`lxml`**, and preloaded helpers in [sandbox_lib/docxhelpers.py](sandbox_lib/docxhelpers.py).
+Both `.docx` and `.xlsx` files are **ZIP archives** (Open Packaging Conventions / OOXML) containing XML parts—`[Content_Types].xml`, `word/document.xml` or `xl/workbook.xml`, styles, sheets, headers/footers, charts, comments, and relationships. Instead of asking an LLM to emit raw XML, `docx-builder` has the model write Python scripts using **`python-docx` 1.2.0** (for Word), **`openpyxl` 3.1.5** (for Excel), **`lxml`**, and preloaded helpers ([sandbox_lib/docxhelpers.py](sandbox_lib/docxhelpers.py) and [sandbox_lib/xlsxhelpers.py](sandbox_lib/xlsxhelpers.py)).
 
 ### End-to-End Lifecycle of a Document Job
 
 ![docx-builder end-to-end flow](docs/flow.png)
 
 1. **Upload & Pre-Check (if editing an existing file):**
-   - `POST /jobs` saves the uploaded file to `<job>/in/input.docx` and runs `sandbox_run.validate_docx()` before queueing—rejecting invalid zips, missing `[Content_Types].xml`, path traversal entries, macro files (`vbaProject.bin`, `macroEnabled`), and zip bombs (streaming uncompressed size cap).
+   - `POST /jobs` detects the format (`docx` or `xlsx` from the `format` field, filename extension, or ZIP members), saves the file to `<job>/in/input.<ext>`, and runs `sandbox_run.validate_ooxml()` before queueing—rejecting invalid zips, missing `[Content_Types].xml` or format markers (`word/document.xml` / `xl/workbook.xml`), path traversal entries, macro files (`vbaProject.bin`, `macroEnabled`), and zip bombs (streaming uncompressed size cap).
 2. **Safe Outline Extraction:**
-   - The server spawns a short sandbox run calling `docxhelpers.outline(INPUT_DOCX)` so the parent server **never parses untrusted XML**.
-   - The outline returns compact JSON listing every body block (index `i`, style name, truncated text, table dimensions/first row), sections, page orientation/width, headers/footers, comment count, and styles used.
+   - The server spawns a short sandbox run calling `docxhelpers.outline(INPUT_DOCX)` or `xlsxhelpers.outline(INPUT_XLSX)` so the parent server **never parses untrusted XML**.
+   - Word outlines include paragraphs, styles, tables, sections, headers/footers, and comments; Excel outlines include sheet names, dimensions, preview rows/formulas, freeze panes, AutoFilters, merged cells, tables, and charts.
 3. **LLM Script Generation:**
-   - The model receives [prompts/system.md](prompts/system.md) (environment limits, `python-docx` 1.2.0 cheat sheet, helper reference, and a one-script workflow) plus the user instruction and the JSON-escaped `<document>` outline.
-   - **Creating from scratch:** The script calls `docx.Document()`, structures content with built-in Word styles (`Title`, `Heading 1..9`, `List Bullet`, `List Number`, `Table Grid`), configures margins/landscape sections/headers/footers, and calls `doc.save(OUTPUT_DOCX)`.
-   - **Editing an existing document:** The script opens `docx.Document(INPUT_DOCX)` and applies surgical changes using [sandbox_lib/docxhelpers.py](sandbox_lib/docxhelpers.py):
-     - `replace_text_preserving_runs()` / `replace_everywhere()` — replaces text across split XML runs (`<w:r>`) in body, tables (including merged & nested cells), headers, and footers without wiping bold/italic/font formatting.
-     - `insert_paragraph_after()`, `delete_block()`, `find_paragraphs()`, `iter_blocks()` — structural edits in document order.
-     - `set_cell_shading()`, `set_table_borders()` — cell background fills and borderless layout tables (e.g. two-column CVs).
-     - `add_page_number_field()`, `add_toc()` — native Word `PAGE`/`NUMPAGES` and `TOC` fields.
-     - `add_comment()`, `tracked_insert()`, `tracked_delete_run()` — native Word comments and revision marks (`w:ins` / `w:del`).
+   - The model receives [prompts/system.md](prompts/system.md) (Word) or [prompts/xlsx.md](prompts/xlsx.md) (Excel) plus the user instruction and the JSON-escaped `<document>` outline.
+   - **Word (`.docx`):** Uses `python-docx` + [sandbox_lib/docxhelpers.py](sandbox_lib/docxhelpers.py) (`replace_text_preserving_runs`, `replace_everywhere`, `insert_paragraph_after`, `delete_block`, `set_cell_shading`, `set_table_borders`, `add_page_number_field`, `add_toc`, `add_comment`, `tracked_insert`, `tracked_delete_run`).
+   - **Excel (`.xlsx`):** Uses `openpyxl` + [sandbox_lib/xlsxhelpers.py](sandbox_lib/xlsxhelpers.py) with live Excel formulas (`=SUM`, `=IF`, cross-sheet refs) and helpers (`style_header_row`, `set_range_borders`, `autofit_columns`, `format_range`, `replace_everywhere`, `append_summary_row`, `add_table`, `add_bar_chart`, `add_line_chart`, `add_highlight_rule`, `add_comment`, `set_print_setup`).
 4. **Sandboxed Execution & Self-Correction:**
-   - Each script runs inside `sandbox_run.py` with preset variables `INPUT_DOCX`, `OUTPUT_DOCX`, and `INPUT_DIR`.
+   - Each script runs inside `sandbox_run.py` with preset variables (`INPUT_DOCX`/`OUTPUT_DOCX` or `INPUT_XLSX`/`OUTPUT_XLSX`, plus `INPUT_FILE`, `OUTPUT_FILE`, `INPUT_DIR`).
    - Capped `stdout`, `stderr`, exit code, and output validation results are fed back to the LLM. If a script raises an error or fails validation, the model fixes the failing step and retries (up to `MAX_STEPS`).
 5. **Post-Run Validation & Download:**
-   - When the model finishes, `agent_server.py` verifies `output.docx` exists, is a regular file, and passes `validate_docx()`. The job moves to `done`, and the client downloads the verified `.docx` from `GET /jobs/{id}/result`.
+   - When the model finishes, `agent_server.py` verifies `output.<ext>` exists, is a regular file, and passes `validate_ooxml()`. The job moves to `done`, and the client downloads the verified `.docx` or `.xlsx` from `GET /jobs/{id}/result`.
 
 ---
 
@@ -143,23 +138,29 @@ curl -s -H 'Authorization: Bearer secret' \
   -d '{"instruction": "One-page memo announcing VPN maintenance on Saturday", "model": "haiku"}' \
   http://localhost:8000/jobs
 
-# Modify an uploaded document (multipart)
+# Create an Excel workbook from scratch (JSON)
 curl -s -H 'Authorization: Bearer secret' \
-  -F instruction='Replace Acme Corp with Globex Ltd everywhere' \
-  -F file=@report.docx \
+  -H 'Content-Type: application/json' \
+  -d '{"format": "xlsx", "instruction": "Monthly budget with 5 categories, SUM formulas, currency formatting, and a bar chart"}' \
+  http://localhost:8000/jobs
+
+# Modify an uploaded document or workbook (multipart; format auto-detected from filename/zip)
+curl -s -H 'Authorization: Bearer secret' \
+  -F instruction='Add a Total column with formulas and sort descending' \
+  -F file=@sales.xlsx \
   http://localhost:8000/jobs
 
 # Check status and step logs
 curl -s -H 'Authorization: Bearer secret' \
   http://localhost:8000/jobs/$ID
 
-# Download the result
+# Download the result (.docx or .xlsx)
 curl -s -H 'Authorization: Bearer secret' \
-  -o output.docx \
+  -o output.xlsx \
   http://localhost:8000/jobs/$ID/result
 ```
 
-You can also upload documents via JSON using `{"instruction": "...", "docx_base64": "...", "model": "..."}`.
+You can also upload files via JSON using `{"instruction": "...", "file_base64": "...", "format": "xlsx"}` (or `docx_base64` / `xlsx_base64`).
 
 ---
 
@@ -298,8 +299,10 @@ sandbox_run.py          In-container Linux sandbox (Landlock + seccomp-bpf + rli
 agent_server.py         Zero-dependency REST API, agent loop, LLM provider adapters, static UI server
 sandbox_lib/
   docxhelpers.py        Preloaded python-docx / OOXML helpers (run-safe replace, TOC, comments, revisions, etc.)
+  xlsxhelpers.py        Preloaded openpyxl helpers (styled headers, formulas, tables, charts, conditional formatting)
 prompts/
   system.md             System prompt and python-docx 1.2.0 cheat sheet
+  xlsx.md               System prompt and openpyxl 3.1.5 cheat sheet
 ui/
   index.html            Single-file test frontend served at GET /
 tests/

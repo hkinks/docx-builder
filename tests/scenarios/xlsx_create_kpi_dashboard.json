@@ -1,0 +1,13 @@
+{
+ "id": "xlsx_create_kpi_dashboard",
+ "category": "create_xlsx",
+ "format": "xlsx",
+ "instruction": "Create a 2-sheet KPI workbook ('Dashboard' and 'Monthly') with 6 months of Revenue, Costs, Profit (=Revenue-Costs), and Margin (=Profit/Revenue formatted as 0.0%). On 'Dashboard', reference totals and averages from 'Monthly' using cross-sheet formulas and add a line chart of Revenue and Profit.",
+ "checks": [
+  {"type": "xlsx_sheet_names", "names": ["Dashboard", "Monthly"]},
+  {"type": "xlsx_min_rows", "n": 7, "sheet": "Monthly"},
+  {"type": "xlsx_formula", "pattern": "Monthly!", "sheet": "Dashboard", "min": 2},
+  {"type": "xlsx_number_format", "pattern": "0(\\.0)?%", "sheet": "Monthly"},
+  {"type": "xlsx_has_chart", "min": 1, "sheet": "Dashboard"}
+ ]
+}

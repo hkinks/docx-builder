@@ -1,0 +1,14 @@
+{
+ "id": "xlsx_mod_replace_everywhere",
+ "category": "modify_xlsx",
+ "format": "xlsx",
+ "input": "budget_xlsx",
+ "instruction": "Replace every occurrence of 'Acme Corp' with 'Globex Ltd' across all sheets while keeping all existing formulas intact.",
+ "checks": [
+  {"type": "xlsx_text_absent", "text": "Acme Corp"},
+  {"type": "xlsx_text_present", "text": "Globex Ltd", "sheet": "Q1"},
+  {"type": "xlsx_text_present", "text": "Globex Ltd", "sheet": "Q2"},
+  {"type": "xlsx_formula", "pattern": "SUM\\(B3:B5\\)", "cell": "B6", "sheet": "Q1"},
+  {"type": "xlsx_formula", "pattern": "SUM\\(C3:C5\\)", "cell": "C6", "sheet": "Q1"}
+ ]
+}

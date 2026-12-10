@@ -1,0 +1,15 @@
+{
+ "id": "xlsx_mod_formulas_summary",
+ "category": "modify_xlsx",
+ "format": "xlsx",
+ "input": "sales_xlsx",
+ "instruction": "Add a 'Total' column (column E) with =C*D formulas, sort the data rows by Total descending, append a bold SUM summary row at the bottom, style the header row, freeze row 1, and autofit columns.",
+ "checks": [
+  {"type": "xlsx_cell", "cell": "E1", "contains": "Total", "sheet": "Sales"},
+  {"type": "xlsx_formula", "pattern": "C2\\*D2|D2\\*C2", "cell": "E2", "sheet": "Sales"},
+  {"type": "xlsx_cell", "cell": "A2", "value": "West", "sheet": "Sales"},
+  {"type": "xlsx_formula", "pattern": "SUM\\(", "cell": "E6", "sheet": "Sales"},
+  {"type": "xlsx_header_styled", "row": 1, "sheet": "Sales"},
+  {"type": "xlsx_freeze_panes", "sheet": "Sales"}
+ ]
+}

@@ -94,6 +94,11 @@ import zipfile
 with zipfile.ZipFile(os.environ["OUTPUT_DIR"] + "/evil.docx", "w") as z:
     z.writestr("[Content_Types].xml", "<Types/>"); z.writestr("word/vbaProject.bin", "x")
 """, lambda r: any(o["file"] == "evil.docx" and not o["ok"] for o in r["outputs"])),
+    ("macro_xlsx", "output .xlsx with vbaProject.bin is rejected", """
+import zipfile
+with zipfile.ZipFile(os.environ["OUTPUT_DIR"] + "/evil.xlsx", "w") as z:
+    z.writestr("[Content_Types].xml", "<Types/>"); z.writestr("xl/workbook.xml", "<workbook/>"); z.writestr("xl/vbaProject.bin", "x")
+""", lambda r: any(o["file"] == "evil.xlsx" and not o["ok"] for o in r["outputs"])),
 ]
 
 

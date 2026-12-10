@@ -1,0 +1,15 @@
+{
+ "id": "xlsx_create_budget",
+ "category": "create_xlsx",
+ "format": "xlsx",
+ "instruction": "Create a 2-sheet Excel workbook ('Summary' and 'Expenses') tracking a monthly budget for 5 categories (Housing, Groceries, Transport, Utilities, Savings) with Planned, Actual, and Variance (=B-C) columns, a Total row using SUM formulas, currency formatting (#,##0.00), styled headers, freeze panes, and conditional formatting highlighting negative variances.",
+ "checks": [
+  {"type": "xlsx_sheet_names", "names": ["Summary", "Expenses"]},
+  {"type": "xlsx_min_rows", "n": 7, "sheet": "Expenses"},
+  {"type": "xlsx_formula", "pattern": "SUM\\(", "min": 2},
+  {"type": "xlsx_header_styled", "row": 1, "sheet": "Expenses"},
+  {"type": "xlsx_freeze_panes", "sheet": "Expenses"},
+  {"type": "xlsx_conditional_format", "min": 1},
+  {"type": "xlsx_number_format", "pattern": "#,##0"}
+ ]
+}

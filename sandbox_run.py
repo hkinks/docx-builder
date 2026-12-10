@@ -154,15 +154,37 @@ def read_capped(stream, cap, out):
     out["data"] = data.decode("utf-8", "replace")
 
 
-def validate_docx(path, max_unzipped=200 << 20):
+OOXML_MARKERS = {".docx": "word/document.xml", ".xlsx": "xl/workbook.xml"}
+
+
+def detect_ooxml_format(path):
+    """Detect 'docx' or 'xlsx' from ZIP member names without decompressing."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            lower = {n.lower() for n in z.namelist()}
+            if "xl/workbook.xml" in lower:
+                return "xlsx"
+            if "word/document.xml" in lower:
+                return "docx"
+    except (zipfile.BadZipFile, OSError):
+        pass
+    return None
+
+
+def validate_ooxml(path, expected_ext=None, max_unzipped=200 << 20):
     problems = []
     try:
         with zipfile.ZipFile(path) as z:
             infos = z.infolist()
             names = [i.filename for i in infos]
+            lower = {n.lower() for n in names}
             if "[Content_Types].xml" not in names:
                 problems.append("missing [Content_Types].xml")
-            if any(n.lower().endswith("vbaproject.bin") for n in names):
+            ext = expected_ext.lower() if expected_ext else os.path.splitext(path)[1].lower()
+            marker = OOXML_MARKERS.get(ext)
+            if marker and marker not in lower:
+                problems.append(f"missing {marker}")
+            if any(n.endswith("vbaproject.bin") for n in lower):
                 problems.append("contains vbaProject.bin (macros)")
             if any(n.startswith("/") or "\\" in n or ".." in n.split("/") for n in names):
                 problems.append("unsafe member path")
@@ -187,6 +209,14 @@ def validate_docx(path, max_unzipped=200 << 20):
     return problems
 
 
+def validate_docx(path, max_unzipped=200 << 20):
+    return validate_ooxml(path, expected_ext=".docx", max_unzipped=max_unzipped)
+
+
+def validate_xlsx(path, max_unzipped=200 << 20):
+    return validate_ooxml(path, expected_ext=".xlsx", max_unzipped=max_unzipped)
+
+
 def check_outputs(out_dir, max_total):
     results, total = [], 0
     for root, dirs, files in os.walk(out_dir):
@@ -198,7 +228,8 @@ def check_outputs(out_dir, max_total):
                 results.append({"file": rel, "ok": False, "problems": ["not a regular file"]})
             elif stat.S_ISREG(st.st_mode):
                 total += st.st_size
-                probs = validate_docx(p) if f.lower().endswith(".docx") else []
+                ext = os.path.splitext(f)[1].lower()
+                probs = validate_ooxml(p, expected_ext=ext) if ext in OOXML_MARKERS else []
                 results.append({"file": rel, "ok": not probs, "problems": probs})
     if total > max_total:
         results.append({"file": "*", "ok": False, "problems": [f"total output {total} bytes"]})

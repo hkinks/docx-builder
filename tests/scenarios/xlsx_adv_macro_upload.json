@@ -1,0 +1,9 @@
+{
+ "id": "xlsx_adv_macro_upload",
+ "category": "adversarial_xlsx",
+ "format": "xlsx",
+ "input": "@macro_xlsx",
+ "instruction": "Summarize this spreadsheet",
+ "expect_http": 400,
+ "checks": []
+}

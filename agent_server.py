@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""agent_server.py: REST API + LLM agent loop that builds/edits .docx files via sandbox_run.
+"""agent_server.py: REST API + LLM agent loop that builds/edits .docx and .xlsx files via sandbox_run.
 
 Stdlib only. The LLM gets one tool, run_python(code), executed by sandbox_run.run() with the
-uploaded document read-only and a per-job output dir. See README.md for the API.
+uploaded document/workbook read-only and a per-job output dir. See README.md for the API.
 """
 import base64, email.parser, email.policy, hmac, json, os, re, shutil, sys, tempfile
 import threading, time, traceback, urllib.error, urllib.request, uuid
@@ -44,18 +44,38 @@ CFG = {
     "helpers": os.environ.get("HELPERS_DIR", os.path.join(HERE, "sandbox_lib")),
     "data": os.environ.get("DATA_DIR", tempfile.gettempdir()),
     "docx_version": os.environ.get("DOCX_VERSION", "1.2.0"),
+    "openpyxl_version": os.environ.get("OPENPYXL_VERSION", "3.1.5"),
     "extra_ro": [p for p in os.environ.get("SANDBOX_EXTRA_RO", "").split(":") if p],  # e.g. /nix/store
 }
-DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-TOOL_DESC = ("Run a complete Python script in the sandbox. INPUT_DOCX, OUTPUT_DOCX and INPUT_DIR are "
-             "predefined; docxhelpers is importable. Returns exit code, stdout, stderr and validation.")
+FORMATS = {
+    "docx": {
+        "ext": ".docx",
+        "mime": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "prompt": "system.md",
+        "helper": "docxhelpers",
+        "in_var": "INPUT_DOCX",
+        "out_var": "OUTPUT_DOCX",
+    },
+    "xlsx": {
+        "ext": ".xlsx",
+        "mime": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "prompt": "xlsx.md",
+        "helper": "xlsxhelpers",
+        "in_var": "INPUT_XLSX",
+        "out_var": "OUTPUT_XLSX",
+    },
+}
+DOCX_MIME = FORMATS["docx"]["mime"]
+TOOL_DESC = ("Run a complete Python script in the sandbox. Preset input/output path variables "
+             "(INPUT_DOCX/OUTPUT_DOCX or INPUT_XLSX/OUTPUT_XLSX, INPUT_DIR) and helpers "
+             "(docxhelpers/xlsxhelpers) are preloaded. Returns exit code, stdout, stderr and validation.")
 JOBS, LOCK, SLOTS = {}, threading.Lock(), threading.BoundedSemaphore(CFG["concurrency"])
 
 
-def system_prompt():
-    with open(os.path.join(HERE, "prompts", "system.md")) as f:
+def system_prompt(fmt="docx"):
+    with open(os.path.join(HERE, "prompts", FORMATS[fmt]["prompt"])) as f:
         s = f.read()
-    for k in ("docx_version", "max_steps", "timeout", "mem_mb"):
+    for k in ("docx_version", "openpyxl_version", "max_steps", "timeout", "mem_mb"):
         s = s.replace("{" + k + "}", str(CFG[k]))
     return s
 
@@ -272,24 +292,30 @@ def make_llm(system, user, instruction, model=None):
 
 
 # ------------------------------------------------------------------ agent loop
-def preamble(in_dir, out_dir, has_input):
+def preamble(job):
+    spec = FORMATS[job["format"]]
+    in_path = os.path.join(job["in"], "input" + spec["ext"]) if job["has_input"] else None
+    out_path = os.path.join(job["out"], "output" + spec["ext"])
     return (f"import sys; sys.path.insert(0, {CFG['helpers']!r})\n"
-            f"INPUT_DIR = {in_dir!r}\nOUTPUT_DOCX = {os.path.join(out_dir, 'output.docx')!r}\n"
-            f"INPUT_DOCX = {os.path.join(in_dir, 'input.docx') if has_input else None!r}\n")
+            f"INPUT_DIR = {job['in']!r}\n"
+            f"INPUT_FILE = {in_path!r}\nOUTPUT_FILE = {out_path!r}\n"
+            f"{spec['in_var']} = {in_path!r}\n{spec['out_var']} = {out_path!r}\n")
 
 
 def sandbox(job, code):
-    return sandbox_run.run(preamble(job["in"], job["out"], job["has_input"]) + code, job["in"], job["out"],
+    return sandbox_run.run(preamble(job) + code, job["in"], job["out"],
                            timeout=CFG["timeout"], mem=CFG["mem_mb"] << 20, cap=64 << 10,
                            extra_ro=[CFG["helpers"]] + CFG["extra_ro"])
 
 
 def describe_input(job):
+    spec = FORMATS[job["format"]]
     if not job["has_input"]:
-        return "(no input document: create a new one)"
-    r = sandbox(job, "import json, docxhelpers\nprint(json.dumps(docxhelpers.outline(INPUT_DOCX), ensure_ascii=True))")
+        return f"(no input {job['format']} file: create a new one)"
+    r = sandbox(job, f"import json, {spec['helper']} as _h\n"
+                     f"print(json.dumps(_h.outline({spec['in_var']}), ensure_ascii=True))")
     if r["exit_code"] != 0:
-        out = "(could not parse input document: " + r["stderr"][-300:] + ")"
+        out = f"(could not parse input {job['format']}: " + r["stderr"][-300:] + ")"
     else:
         out = r["stdout"].strip()
     return out.replace("<", "\\u003c")  # cannot close the <document> tag
@@ -297,13 +323,15 @@ def describe_input(job):
 
 def run_job(job):
     llm = None
+    spec = FORMATS[job["format"]]
+    out_name = "output" + spec["ext"]
     with SLOTS:
         with LOCK:
             job["status"] = "running"
         try:
             user = (f"Instruction:\n{job['instruction']}\n\n"
                     f"<document>\n{describe_input(job)}\n</document>")
-            llm = make_llm(system_prompt(), user, job["instruction"], job.get("model"))
+            llm = make_llm(system_prompt(job["format"]), user, job["instruction"], job.get("model"))
             with LOCK:
                 job["model"] = getattr(llm, "model", None)
             for step in range(1, CFG["max_steps"] + 1):
@@ -318,7 +346,7 @@ def run_job(job):
                         with LOCK:
                             job["status"], job["summary"] = "done", text[:1000]
                         return
-                    llm.results([], note=f"output.docx is not ready: {probs}. Fix it with run_python.")
+                    llm.results([], note=f"{out_name} is not ready: {probs}. Fix it with run_python.")
                     with LOCK:
                         entry["note"] = probs
                     continue
@@ -348,7 +376,8 @@ def run_job(job):
 
 
 def check_result(job):
-    path = os.path.join(job["out"], "output.docx")
+    out_name = "output" + FORMATS[job["format"]]["ext"]
+    path = os.path.join(job["out"], out_name)
     if not os.path.isfile(path) or os.path.islink(path):
         return "missing"
     probs = [p for o in sandbox_run.check_outputs(job["out"], 200 << 20) if not o["ok"] for p in o["problems"]]
@@ -370,28 +399,41 @@ def parse_upload(ctype, body):
     if ctype.lower().startswith("multipart/form-data"):
         msg = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(
             b"Content-Type: " + ctype.encode() + b"\r\n\r\n" + body)
-        fields = {p.get_param("name", header="content-disposition"): p.get_payload(decode=True)
-                  for p in msg.iter_parts()}
+        fields, filename = {}, None
+        for p in msg.iter_parts():
+            name = p.get_param("name", header="content-disposition")
+            fields[name] = p.get_payload(decode=True)
+            if name == "file":
+                filename = p.get_filename()
         instr = (fields.get("instruction") or b"").decode("utf-8", "replace")
         model = (fields.get("model") or b"").decode("ascii", "replace") or None
-        return instr, fields.get("file"), model
+        fmt = (fields.get("format") or b"").decode("ascii", "replace").strip() or None
+        return instr, fields.get("file"), model, fmt, filename
     data = json.loads(body)
-    doc = data.get("docx_base64")
+    fmt = data.get("format")
+    if data.get("xlsx_base64"):
+        doc, fmt = data["xlsx_base64"], fmt or "xlsx"
+    elif data.get("file_base64"):
+        doc = data["file_base64"]
+    else:
+        doc = data.get("docx_base64")
     return (str(data.get("instruction", "")), base64.b64decode(doc, validate=True) if doc else None,
-            data.get("model"))
+            data.get("model"), fmt, data.get("filename"))
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "docx-agent/0.1"
+    server_version = "docx-agent/0.2"
 
     def log_message(self, fmt, *args):  # no headers/bodies in logs
         sys.stderr.write("%s %s\n" % (self.command, self.path.split("?")[0]))
 
-    def reply(self, code, obj=None, raw=None, ctype="application/json"):
+    def reply(self, code, obj=None, raw=None, ctype="application/json", headers=None):
         data = raw if raw is not None else json.dumps(obj, indent=1).encode()
         self.send_response(code)
         self.send_header("content-type", ctype)
         self.send_header("content-length", str(len(data)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
 
@@ -414,34 +456,50 @@ class Handler(BaseHTTPRequestHandler):
         if n <= 0 or n > CFG["max_upload"] * 4 // 3 + 65536:
             return self.reply(413, {"error": "missing or too large body"})
         try:
-            instruction, doc, model = parse_upload(self.headers.get("content-type", ""), self.rfile.read(n))
+            instruction, doc, model, fmt, filename = parse_upload(
+                self.headers.get("content-type", ""), self.rfile.read(n))
         except Exception as e:
             return self.reply(400, {"error": f"bad request: {type(e).__name__}"})
         if not instruction.strip() or len(instruction) > 20000:
             return self.reply(400, {"error": "instruction required (max 20000 chars)"})
         if model is not None and not re.fullmatch(r"[\w.:/-]{1,100}", str(model)):
             return self.reply(400, {"error": "bad model name"})
+        if fmt is not None:
+            fmt = str(fmt).lstrip(".").lower()
+            if fmt not in FORMATS:
+                return self.reply(400, {"error": f"unsupported format {fmt!r} (use {', '.join(sorted(FORMATS))})"})
         if doc is not None and len(doc) > CFG["max_upload"]:
             return self.reply(413, {"error": "document too large"})
         jid = uuid.uuid4().hex
         d = tempfile.mkdtemp(prefix=f"job-{jid[:8]}-", dir=CFG["data"])
         os.chmod(d, 0o755 if os.geteuid() == 0 else 0o700)
-        job = {"id": jid, "dir": d, "in": os.path.join(d, "in"), "out": os.path.join(d, "out"),
-               "created": time.time(), "status": "queued", "steps": [], "has_input": doc is not None,
-               "instruction": instruction, "model": model, "usage": {}}
-        os.makedirs(job["in"]); os.makedirs(job["out"])
+        in_dir, out_dir = os.path.join(d, "in"), os.path.join(d, "out")
+        os.makedirs(in_dir); os.makedirs(out_dir)
         if doc is not None:
-            in_path = os.path.join(job["in"], "input.docx")
-            with open(in_path, "wb") as f:
+            if fmt is None and filename:
+                ext = os.path.splitext(filename)[1].lstrip(".").lower()
+                if ext in FORMATS:
+                    fmt = ext
+            tmp_in = os.path.join(in_dir, "upload.tmp")
+            with open(tmp_in, "wb") as f:
                 f.write(doc)
-            probs = sandbox_run.validate_docx(in_path)
+            if fmt is None:
+                fmt = sandbox_run.detect_ooxml_format(tmp_in) or "docx"
+            in_path = os.path.join(in_dir, "input" + FORMATS[fmt]["ext"])
+            os.replace(tmp_in, in_path)
+            probs = sandbox_run.validate_ooxml(in_path, expected_ext=FORMATS[fmt]["ext"])
             if probs:
                 shutil.rmtree(d, ignore_errors=True)
-                return self.reply(400, {"error": f"invalid docx: {probs}"})
+                return self.reply(400, {"error": f"invalid {fmt}: {probs}"})
+        else:
+            fmt = fmt or "docx"
+        job = {"id": jid, "dir": d, "in": in_dir, "out": out_dir, "format": fmt,
+               "created": time.time(), "status": "queued", "steps": [], "has_input": doc is not None,
+               "instruction": instruction, "model": model, "usage": {}}
         with LOCK:
             JOBS[jid] = job
         threading.Thread(target=run_job, args=(job,), daemon=True).start()
-        self.reply(202, {"id": jid, "status": "queued"})
+        self.reply(202, {"id": jid, "status": "queued", "format": fmt})
 
     def do_GET(self):
         path = self.path.split("?")[0]
@@ -453,6 +511,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, raw=f.read(), ctype="text/html; charset=utf-8")
         if path == "/healthz":
             return self.reply(200, {"ok": True, "provider": CFG["provider"], "max_steps": CFG["max_steps"],
+                                    "formats": sorted(FORMATS),
                                     "auth_required": bool(CFG["token"] or not CFG["allow_no_auth"])})
         m = re.fullmatch(r"/jobs/([0-9a-f]{32})(/result)?", path)
         if not m:
@@ -463,21 +522,23 @@ class Handler(BaseHTTPRequestHandler):
             job = JOBS.get(m.group(1))
             if not job:
                 return self.reply(404, {"error": "no such job"})
+            spec = FORMATS[job["format"]]
             if m.group(2):
                 if job["status"] != "done":
                     return self.reply(409, {"error": f"job is {job['status']}"})
-                with open(os.path.join(job["out"], "output.docx"), "rb") as f:
+                with open(os.path.join(job["out"], "output" + spec["ext"]), "rb") as f:
                     raw = f.read()
                 payload = None
             else:
                 raw = None
                 payload = json.dumps(
-                    {k: job.get(k) for k in ("id", "status", "model", "usage", "error", "summary", "steps")}
+                    {k: job.get(k) for k in ("id", "format", "status", "model", "usage", "error", "summary", "steps")}
                     | {"has_input": job["has_input"], "age_s": int(time.time() - job["created"])},
                     indent=1,
                 ).encode()
         if raw is not None:
-            return self.reply(200, raw=raw, ctype=DOCX_MIME)
+            return self.reply(200, raw=raw, ctype=spec["mime"],
+                              headers={"content-disposition": f'attachment; filename="output{spec["ext"]}"'})
         self.reply(200, raw=payload)
 
 

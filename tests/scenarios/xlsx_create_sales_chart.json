@@ -1,0 +1,16 @@
+{
+ "id": "xlsx_create_sales_chart",
+ "category": "create_xlsx",
+ "format": "xlsx",
+ "instruction": "Create a sales report Excel workbook with a sheet named 'Sales' containing columns Region, Product, Units, Unit Price, and Revenue (=C*D) for 4 regions, formatted as an Excel Table with a SUM total row, currency formatting, and a bar chart of Revenue by Region.",
+ "checks": [
+  {"type": "xlsx_sheet_names", "names": ["Sales"]},
+  {"type": "xlsx_min_rows", "n": 6, "sheet": "Sales"},
+  {"type": "xlsx_min_cols", "n": 5, "sheet": "Sales"},
+  {"type": "xlsx_formula", "pattern": "C\\d+\\*D\\d+|D\\d+\\*C\\d+", "sheet": "Sales", "min": 4},
+  {"type": "xlsx_formula", "pattern": "SUM\\(", "sheet": "Sales", "min": 1},
+  {"type": "xlsx_has_table", "min": 1, "sheet": "Sales"},
+  {"type": "xlsx_has_chart", "min": 1, "sheet": "Sales"},
+  {"type": "xlsx_header_styled", "row": 1, "sheet": "Sales"}
+ ]
+}

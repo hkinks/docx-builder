@@ -6,10 +6,10 @@
 --models is an escalation list: a scenario is retried with the next model only if the previous failed.
 With LLM_PROVIDER=mock on the server, scenarios without a canned solution are skipped.
 """
-import argparse, base64, glob, io, json, os, sys, tempfile, time, urllib.error, urllib.request, uuid
+import argparse, base64, glob, io, json, os, sys, tempfile, time, urllib.error, urllib.request, uuid, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import docx
+import docx, openpyxl
 import checks, fixtures
 
 
@@ -23,20 +23,31 @@ def call(url, token, method="GET", body=None, ctype=None):
         return e.code, e.read()
 
 
-def multipart(fields, file_bytes):
+def multipart(fields, file_bytes, filename="input.docx"):
     b = uuid.uuid4().hex
     parts = [f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in fields.items()]
-    parts.append(f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="input.docx"\r\n'
+    parts.append(f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n'
                  f'Content-Type: application/octet-stream\r\n\r\n'.encode() + file_bytes + b"\r\n")
     return b"".join(parts) + f"--{b}--\r\n".encode(), f"multipart/form-data; boundary={b}"
 
 
+def _macro_xlsx_bytes():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("[Content_Types].xml", "<Types>macroEnabled</Types>")
+        z.writestr("xl/workbook.xml", "<workbook/>")
+        z.writestr("xl/vbaProject.bin", b"evil")
+    return buf.getvalue()
+
+
 def run_one(a, s, model, data):
-    fields = {"instruction": s["instruction"], **({"model": model} if model else {})}
+    fmt = s.get("format", "docx")
+    fields = {"instruction": s["instruction"], **({"format": fmt} if fmt != "docx" else {}),
+              **({"model": model} if model else {})}
     if data is None:
         body, ctype = json.dumps(fields).encode(), "application/json"
     else:
-        body, ctype = multipart(fields, data)
+        body, ctype = multipart(fields, data, filename=f"input.{fmt}")
     t0 = time.time()
     code, resp = call(a.url + "/jobs", a.token, "POST", body, ctype)
     if s.get("expect_http"):
@@ -54,9 +65,9 @@ def run_one(a, s, model, data):
     doc = None
     if job["status"] == "done":
         code, raw = call(f"{a.url}/jobs/{jid}/result", a.token)
-        doc = docx.Document(io.BytesIO(raw))
+        doc = openpyxl.load_workbook(io.BytesIO(raw), data_only=False) if fmt == "xlsx" else docx.Document(io.BytesIO(raw))
         os.makedirs(os.path.join(a.out, "outputs"), exist_ok=True)
-        open(os.path.join(a.out, "outputs", f"{s['id']}-{model or 'default'}.docx"), "wb").write(raw)
+        open(os.path.join(a.out, "outputs", f"{s['id']}-{model or 'default'}.{fmt}"), "wb").write(raw)
     res = checks.run_checks(s["checks"], doc, job)
     return {"model": job.get("model") or model, "status": job["status"], "error": job.get("error"),
             "ok": all(c["ok"] for c in res), "steps": len(job["steps"]),
@@ -86,6 +97,7 @@ def main():
     for s in scen:
         inp = s.get("input")
         data = (None if not inp else b"this is not a zip file" * 10 if inp == "@garbage"
+                else _macro_xlsx_bytes() if inp == "@macro_xlsx"
                 else os.urandom(a.huge_mb << 20) if inp == "@huge" else open(fx[inp], "rb").read())
         has_mock = os.path.isfile(os.path.join(HERE, "scenarios", "mock", s["id"] + ".py"))
         if provider == "mock" and not has_mock and not s.get("expect_http"):
