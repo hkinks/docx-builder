@@ -272,7 +272,7 @@ def stage_uploads(app, jid, uploads, fmt):
 def new_job(jid, tenant, fmt, instruction, model, files, priority):
     return {"id": jid, "tenant": tenant, "format": fmt, "instruction": instruction, "model": model,
             "has_input": bool(files), "files": files, "priority": priority, "created": time.time(),
-            "status": "queued", "steps": [], "usage": {}, "attempt": 0, "version": 0, "error": None,
+            "status": "queued", "steps": [], "usage": {}, "attempt": 0, "requeues": 0, "version": 0, "error": None,
             "summary": None, "worker": None, "lease_until": 0, "started_at": None, "finished_at": None,
             "deadline_at": None, "cancel_requested": False}
 

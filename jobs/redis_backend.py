@@ -18,6 +18,13 @@ if #p == 0 or p[1][2] ~= ARGV[2] then return 0 end
 redis.call('XCLAIM', KEYS[1], ARGV[1], ARGV[2], 0, ARGV[3], 'JUSTID')
 return 1
 """
+REMOVE_LUA = """
+local p = redis.call('XPENDING', KEYS[1], ARGV[1], ARGV[3], ARGV[3], 1)
+if #p == 0 or p[1][2] ~= ARGV[2] then return 0 end
+redis.call('XACK', KEYS[1], ARGV[1], ARGV[3])
+redis.call('XDEL', KEYS[1], ARGV[3])
+return 1
+"""
 SLOT_LUA = """
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
 if redis.call('ZSCORE', KEYS[1], ARGV[2]) then
@@ -47,6 +54,7 @@ class RedisQueue(Queue):
                 if "BUSYGROUP" not in str(e):
                     raise
         self._extend = self.r.register_script(EXTEND_LUA)
+        self._remove_script = self.r.register_script(REMOVE_LUA)
 
     def enqueue(self, job_id, tenant="default", priority=1, delay_s=0):
         item = {"job_id": job_id, "tenant": tenant, "priority": str(0 if priority == 0 else 1)}
@@ -97,22 +105,19 @@ class RedisQueue(Queue):
             raise LeaseLost(lease.job_id)
 
     def _remove(self, lease):
-        stream, msg_id, _ = lease.receipt
-        pipe = self.r.pipeline()
-        pipe.xack(stream, GROUP, msg_id)
-        pipe.xdel(stream, msg_id)
-        pipe.execute()
+        stream, msg_id, worker_id = lease.receipt
+        return bool(self._remove_script(keys=[stream], args=[GROUP, worker_id, msg_id]))
 
     def ack(self, lease):
         self._remove(lease)
 
     def nack(self, lease, delay_s=0):
-        self._remove(lease)
-        self.enqueue(lease.job_id, lease.tenant, lease.priority, delay_s)
+        if self._remove(lease):
+            self.enqueue(lease.job_id, lease.tenant, lease.priority, delay_s)
 
     def dead_letter(self, lease, reason):
-        self._remove(lease)
-        self.r.lpush(self.dead_key, json.dumps({"job_id": lease.job_id, "tenant": lease.tenant, "reason": reason}))
+        if self._remove(lease):
+            self.r.lpush(self.dead_key, json.dumps({"job_id": lease.job_id, "tenant": lease.tenant, "reason": reason}))
 
     def depth(self):
         n = self.r.zcard(self.delayed)

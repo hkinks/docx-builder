@@ -299,11 +299,16 @@ def dir_usage(*dirs):
         except OSError:
             continue
         for e in entries:
+            try:
+                is_dir = e.is_dir(follow_symlinks=False)
+                st_size = 0 if is_dir else e.stat(follow_symlinks=False).st_size
+            except OSError:  # child unlinked/renamed the entry between scandir and stat
+                continue
             count += 1
-            if e.is_dir(follow_symlinks=False):
+            if is_dir:
                 stack.append(e.path)
             else:
-                size += e.stat(follow_symlinks=False).st_size
+                size += st_size
     return size, count
 
 

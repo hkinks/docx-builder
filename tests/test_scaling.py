@@ -339,3 +339,37 @@ def test_parallel_outlines_use_private_out_dirs(tmp_path):
     run.describe_input()
     assert len(set(seen)) == 4 and run.out_dir not in seen
     assert sorted(os.listdir(tmp_path)) == ["out"]  # scratch dirs removed
+
+
+def test_repeated_drains_do_not_exhaust_max_attempts(make_app):
+    ex = FakeExecutor(slots=2, run_s=0.05)
+    env = {"MOCK_DELAY": 0.4, "LLM_CONCURRENCY": 1, "SHUTDOWN_GRACE_S": 10, "MAX_ATTEMPTS": 1}
+    app = make_app(env, ex)
+    jid = submit(app, scenario_instruction("create_minutes"))  # 3 turns
+    for _ in range(2):  # 2 clean drains > MAX_ATTEMPTS=1
+        while app.store.get(jid)["status"] != "running":
+            time.sleep(0.02)
+        assert app.drain()
+        assert app.store.get(jid)["status"] == "queued"
+        app = make_app(env, ex, store=app.store, queue=app.queue, blobs=app.blobs)
+    job = wait(app, jid)
+    assert job["status"] == "done" and job["attempt"] == 3
+    assert app.store.get(jid)["requeues"] == 2
+
+
+def test_dir_usage_ignores_vanished_entries(tmp_path, monkeypatch):
+    import sandbox_run
+    (tmp_path / "keep.txt").write_bytes(b"12345")
+    vanishing = tmp_path / "vanish.txt"
+    vanishing.write_bytes(b"999")
+    real_scandir = os.scandir
+
+    def racing_scandir(path):
+        entries = list(real_scandir(path))
+        if vanishing.exists():
+            vanishing.unlink()  # simulate child deleting file right after scandir
+        return iter(entries)
+
+    monkeypatch.setattr(os, "scandir", racing_scandir)
+    size, count = sandbox_run.dir_usage(str(tmp_path))
+    assert size == 5 and count == 1

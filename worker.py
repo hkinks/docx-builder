@@ -293,7 +293,7 @@ class Worker:
             self.queue.nack(lease, delay_s=job["lease_until"] - now + 1)  # duplicate; its owner is alive
         elif job.get("cancel_requested"):
             self._finish(job, lease, "cancelled", {"error": "cancelled by client"}, expect_worker=False)
-        elif job.get("attempt", 0) >= self.cfg["max_attempts"]:
+        elif job.get("attempt", 0) - job.get("requeues", 0) >= self.cfg["max_attempts"]:
             self._finish(job, lease, "dead", {"error": job.get("error") or "too many attempts"}, expect_worker=False)
         elif job["status"] == "queued" and now - job["created"] > self.cfg["max_queue_age"]:
             self._finish(job, lease, "failed", {"error": "waited too long in the queue"}, expect_worker=False)
@@ -366,9 +366,11 @@ class Worker:
         if status == "lost":  # another worker owns it now: leave the message alone
             return
         if status in ("requeue", "retry"):
-            delay = 0 if status == "requeue" else min(300, self.cfg["retry_base_s"] * 2 ** (job["attempt"] - 1))
+            fails = max(0, job["attempt"] - job.get("requeues", 0) - 1)
+            delay = 0 if status == "requeue" else min(300, self.cfg["retry_base_s"] * 2 ** fails)
+            extra = {"requeues": job.get("requeues", 0) + 1} if status == "requeue" else {}
             try:
-                self.store.update(job["id"], {"status": "queued", "worker": None, **patch},
+                self.store.update(job["id"], {"status": "queued", "worker": None, **extra, **patch},
                                   expect={"worker": wid, "status": "running"})
                 self.queue.nack(lease, delay_s=delay)
             except Conflict:

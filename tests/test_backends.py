@@ -13,11 +13,13 @@ def backend(request, tmp_path):
     if request.param == "local":
         return FileJobStore(str(tmp_path / "state")), LocalBlobStore(str(tmp_path / "blobs")), MemoryQueue()
     if request.param == "redis":
+        url = request.getfixturevalue("redis_url")
         from jobs.redis_backend import RedisJobStore, RedisQueue, client_from_env
-        r = client_from_env(request.getfixturevalue("redis_url"))
+        r = client_from_env(url)
         return RedisJobStore(r, prefix), LocalBlobStore(str(tmp_path / "blobs")), RedisQueue(r, prefix)
+    conn = request.getfixturevalue("azure_conn")
     from jobs.azure_backend import AzureBlobStore, AzureJobStore, AzureQueue, service_clients
-    qsc, bsc = service_clients(request.getfixturevalue("azure_conn"))
+    qsc, bsc = service_clients(conn)
     blobs = AzureBlobStore(bsc, prefix)
     return AzureJobStore(blobs), blobs, AzureQueue(qsc, prefix)
 
@@ -106,6 +108,9 @@ def test_queue_lease_expiry_redelivers(backend):
     assert again and again.job_id == "j1"  # redelivered to another worker
     with pytest.raises(LeaseLost):
         q.extend(lease, 30)  # the first worker lost it
+    q.nack(lease, delay_s=0)  # stale nack must not disturb w2's lease or enqueue a duplicate
+    q.ack(lease)  # stale ack must not delete w2's active entry
+    assert q.depth() == 0
     q.extend(again, 30)
     q.ack(again)
 

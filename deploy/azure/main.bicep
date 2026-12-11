@@ -160,7 +160,7 @@ resource worker 'Microsoft.App/containerApps@2025-01-01' = {
           {name: 'ANTHROPIC_API_KEY', secretRef: 'anthropic-api-key'}
           {name: 'LLM_CONCURRENCY', value: '8'}
           {name: 'SHUTDOWN_GRACE_S', value: '45'}
-          {name: 'EXECUTOR_URL', value: 'http://${executor.properties.configuration.ingress.fqdn}'}
+          {name: 'EXECUTOR_URL', value: 'https://${executor.properties.configuration.ingress.fqdn}'}
           {name: 'EXECUTOR_TOKEN', secretRef: 'executor-token'}
         ])
       }]
@@ -169,7 +169,7 @@ resource worker 'Microsoft.App/containerApps@2025-01-01' = {
         maxReplicas: 20
         rules: [for q in ['p0', 'p1']: {
           name: 'queue-${q}'
-          azureQueue: {queueName: '${name}-${q}', queueLength: 4, identity: identity.id}
+          azureQueue: {accountName: storage.name, queueName: '${name}-${q}', queueLength: 4, identity: identity.id}
         }]
       }
     }
