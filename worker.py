@@ -50,7 +50,7 @@ def view_of(job):
 
 
 class JobControl:
-    """Heartbeat for one running job: extends the queue lease and the tenant slot, notices cancel/loss."""
+    """Heartbeat for one running job: extends the queue lease and the client slot, notices cancel/loss."""
     def __init__(self, worker, lease, job, wid):
         self.w, self.lease, self.job, self.wid = worker, lease, job, wid
         self.stop_evt, self.lost, self.cancel = threading.Event(), False, False
@@ -69,7 +69,7 @@ class JobControl:
             try:
                 until = time.time() + lease_s
                 self.w.queue.extend(self.lease, lease_s)
-                self.w.store.claim_slot(self.lease.tenant, self.job["id"], until, 10 ** 6)
+                self.w.store.claim_slot(self.lease.client, self.job["id"], until, 10 ** 6)
                 job = self.w.store.update(self.job["id"], {"lease_until": until},
                                           expect={"worker": self.wid, "status": "running"})
                 self.cancel = bool(job.get("cancel_requested"))
@@ -297,8 +297,8 @@ class Worker:
             self._finish(job, lease, "dead", {"error": job.get("error") or "too many attempts"}, expect_worker=False)
         elif job["status"] == "queued" and now - job["created"] > self.cfg["max_queue_age"]:
             self._finish(job, lease, "failed", {"error": "waited too long in the queue"}, expect_worker=False)
-        elif not self.store.claim_slot(lease.tenant, job["id"], now + self.cfg["lease_s"], self.cfg["tenant_cap"]):
-            METRICS.inc("tenant_cap_deferrals")
+        elif not self.store.claim_slot(lease.client, job["id"], now + self.cfg["lease_s"], self.cfg["client_cap"]):
+            METRICS.inc("client_cap_deferrals")
             self.queue.nack(lease, delay_s=2)
         else:
             return False
@@ -317,7 +317,7 @@ class Worker:
         try:
             return self.store.update(job["id"], patch, expect={"version": job["version"]})
         except Conflict:
-            self.store.release_slot(lease.tenant, job["id"])
+            self.store.release_slot(lease.client, job["id"])
             self.queue.nack(lease, delay_s=1)
             return None
 
@@ -331,7 +331,7 @@ class Worker:
             return
         if not job:
             return
-        log("job_start", job=job["id"], worker=wid, attempt=job["attempt"], tenant=lease.tenant)
+        log("job_start", job=job["id"], worker=wid, attempt=job["attempt"], client=lease.client)
         ctl = JobControl(self, lease, job, wid)
         ctl.start()
         try:
@@ -342,7 +342,7 @@ class Worker:
             status, patch = self._errored(e, ctl)
         finally:
             ctl.stop()
-            self._quiet(self.store.release_slot, lease.tenant, job["id"])
+            self._quiet(self.store.release_slot, lease.client, job["id"])
         if ctl.lost and status != "lost":
             status = "lost"
         self._settle(job, lease, wid, status, patch)

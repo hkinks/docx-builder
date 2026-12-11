@@ -14,7 +14,7 @@ Create or edit Word documents (`.docx`) and Excel workbooks (`.xlsx`) using natu
 
 `docx-builder` splits responsibilities between a parent process and a confined child process. By default both run inside a single unprivileged container (or host):
 
-1. **Parent process (`agent_server.py`)** — stdlib-only HTTP server and job orchestrator. It handles Bearer auth (per-tenant tokens), validates uploaded zip files, manages job state/TTL cleanup, serves the test Web UI (`ui/index.html`), and retains outbound network access to talk to the configured LLM backend (`anthropic`, `openai`, `agy-cli`, `claude-cli`, or `mock`).
+1. **Parent process (`agent_server.py`)** — stdlib-only HTTP server and job orchestrator. It handles Bearer auth (single token or per-client tokens), validates uploaded zip files, manages job state/TTL cleanup, serves the test Web UI (`ui/index.html`), and retains outbound network access to talk to the configured LLM backend (`anthropic`, `openai`, `agy-cli`, `claude-cli`, or `mock`).
 2. **Confined child process (`sandbox_run.py`)** — spawned fresh for every `run_python(code)` call. Before executing a single line of model-generated code, it irreversibly locks itself down with a clean environment, `rlimits`, **Landlock LSM** (filesystem allow-list + TCP/signal scoping), and a hand-built **seccomp-bpf** filter (blocking all sockets including `AF_UNIX`, `io_uring`, namespaces, `ptrace`, and `mount`).
 
 ### Scaling Out: Roles and Backends
@@ -30,15 +30,15 @@ The same image runs in four roles (`ROLE`), and job state, files and the work qu
 
 | `BACKEND` | Queue | Job state | Files |
 |---|---|---|---|
-| `local` *(default)* | In-memory, fair (priority + tenant round-robin) | JSON files in `DATA_DIR/state` (survive restarts) | `DATA_DIR/blobs` |
+| `local` *(default)* | In-memory, fair (priority + client round-robin) | JSON files in `DATA_DIR/state` (survive restarts) | `DATA_DIR/blobs` |
 | `redis` | Redis Streams + consumer group, leases via pending entries, `XAUTOCLAIM` reclaim | Redis (compare-and-set via `WATCH`) | Shared volume (`BLOB_DIR`) |
 | `azure` | Azure Storage Queues (visibility timeout = lease, poison queue) | Blob Storage with ETag compare-and-set | Blob Storage (optional SAS download redirect) |
 
-Jobs survive restarts and crashed workers: every LLM turn and step is checkpointed (transcript + `out/` snapshot), leases are extended by a heartbeat, and a job whose worker dies is resumed by another worker from its last checkpoint. `SIGTERM` drains a worker gracefully. LLM waits do not hold sandbox slots (`LLM_CONCURRENCY` vs `SANDBOX_SLOTS`), tenants are capped and served round-robin, and `POST /jobs` answers `429` + `Retry-After` when the queue is full. Deployment examples: [deploy/docker-compose.redis.yml](deploy/docker-compose.redis.yml) (nginx, 2 API, 2 workers, Redis, isolated executor), [deploy/k8s/docx-builder.yaml](deploy/k8s/docx-builder.yaml) (KEDA, executor `NetworkPolicy`), [deploy/azure/main.bicep](deploy/azure/main.bicep) (Container Apps, managed identity, queue-scaled workers), and a Grafana dashboard in [deploy/grafana/](deploy/grafana/).
+Jobs survive restarts and crashed workers: every LLM turn and step is checkpointed (transcript + `out/` snapshot), leases are extended by a heartbeat, and a job whose worker dies is resumed by another worker from its last checkpoint. `SIGTERM` drains a worker gracefully. LLM waits do not hold sandbox slots (`LLM_CONCURRENCY` vs `SANDBOX_SLOTS`), clients are capped and served round-robin, and `POST /jobs` answers `429` + `Retry-After` when the queue is full. Deployment examples: [deploy/docker-compose.redis.yml](deploy/docker-compose.redis.yml) (nginx, 2 API, 2 workers, Redis, isolated executor), [deploy/k8s/docx-builder.yaml](deploy/k8s/docx-builder.yaml) (KEDA, executor `NetworkPolicy`), [deploy/azure/main.bicep](deploy/azure/main.bicep) (Container Apps, managed identity, queue-scaled workers), and a Grafana dashboard in [deploy/grafana/](deploy/grafana/).
 
 ### Trust Boundaries
 
-- **Client → Server:** Authenticated via `API_TOKEN` or per-tenant `API_TOKENS` (constant-time comparison); a tenant only sees its own jobs; request and upload sizes and queue admission are bounded.
+- **Client → Server:** Authenticated via `API_TOKEN` or per-client `API_TOKENS` (constant-time comparison); a client only sees its own jobs; request and upload sizes and queue admission are bounded.
 - **Uploaded document & LLM → Sandbox:** Uploaded document text is treated strictly as untrusted data (extracted inside the sandbox and JSON-escaped inside `<document>` tags). Model-generated code never runs in the parent process.
 - **Sandbox → Container/Host:** Enforced by the Linux kernel (Landlock + seccomp-bpf + rlimits + process-group `SIGKILL`). Even if a prompt-injected document hijacks the model, the script has no network, no secrets, and cannot read `/app`, `/etc`, `/proc`, or `$HOME`.
 
@@ -53,10 +53,10 @@ Both `.docx` and `.xlsx` files are **ZIP archives** (Open Packaging Conventions 
 ![docx-builder end-to-end flow](docs/flow.png)
 
 1. **Submit, Pre-Check & Durable Enqueue:**
-   - `POST /jobs` maps the token to a tenant, applies admission control (`429` + `Retry-After` when the queue or the tenant is full, `503` while draining), and detects the format (`docx` or `xlsx` from the `format` field, filename extension, or ZIP members).
+   - `POST /jobs` maps the token to a client, applies admission control (`429` + `Retry-After` when the queue or the client is full, `503` while draining), and detects the format (`docx` or `xlsx` from the `format` field, filename extension, or ZIP members).
    - Every upload is checked with `sandbox_run.validate_ooxml()` in a private temp dir before it is stored as a blob (`jobs/<id>/in/`), the job document is created and the job is enqueued (small jobs first)—rejecting invalid zips, missing `[Content_Types].xml` or format markers (`word/document.xml` / `xl/workbook.xml`), path traversal entries, macro files (`vbaProject.bin`, `macroEnabled`), and zip bombs (streaming uncompressed size cap).
 2. **Lease, Admit & Safe Outline Extraction:**
-   - A worker thread (on any replica) leases the job, runs admission checks (cancelled, too many attempts, too old, tenant in-flight cap), claims it with a compare-and-set (`attempt+1`, deadline) and starts a heartbeat that keeps its lease alive. If a checkpoint exists, it resumes from there instead of starting over.
+   - A worker thread (on any replica) leases the job, runs admission checks (cancelled, too many attempts, too old, client in-flight cap), claims it with a compare-and-set (`attempt+1`, deadline) and starts a heartbeat that keeps its lease alive. If a checkpoint exists, it resumes from there instead of starting over.
    - The worker spawns a short sandbox run per upload (in parallel, byte-budgeted) calling `docxhelpers.outline(INPUT_DOCX)` or `xlsxhelpers.outline(INPUT_XLSX)` so the parent server **never parses untrusted XML**.
    - Word outlines include paragraphs, styles, tables, sections, headers/footers, and comments; Excel outlines include sheet names, dimensions, preview rows/formulas, freeze panes, AutoFilters, merged cells, tables, and charts.
 3. **LLM Script Generation:**
@@ -149,7 +149,7 @@ All `/jobs` endpoints require `Authorization: Bearer <API_TOKEN>`.
 | `GET /healthz` | No | Liveness: `{"ok": true, "provider": "...", "max_steps": ..., "role": "..."}` |
 | `GET /readyz` | No | Readiness: `503` while draining or when the backend is unreachable |
 | `GET /metrics` | No | Prometheus text: queue depth, queue wait, LLM/sandbox latency, slot use, settled jobs by status, resumes, `429`s |
-| `POST /jobs` | Yes | Create a job (`application/json` or `multipart/form-data`) → `202 {"id", "status": "queued"}`; `429` + `Retry-After` when the queue or the tenant's active jobs are at their limit; `503` while draining |
+| `POST /jobs` | Yes | Create a job (`application/json` or `multipart/form-data`) → `202 {"id", "status": "queued"}`; `429` + `Retry-After` when the queue or the client's active jobs are at their limit; `503` while draining |
 | `GET /jobs` | Yes | The caller's jobs (`?status=dead` etc.), newest first, max 100 |
 | `GET /jobs/{id}` | Yes | Job status (`queued` / `running` / `done` / `failed` / `dead` / `cancelled`), attempt, timestamps, deadline, token usage, summary, and step/sandbox logs |
 | `GET /jobs/{id}/result` | Yes | Download the generated file (`409` if not done yet; `302` to a short-lived URL with `RESULT_REDIRECT=1` on Azure) |
@@ -200,8 +200,8 @@ Settings can be passed as environment variables or as `KEY=VALUE` lines in `$ENV
 
 | Variable | Default | Description |
 |---|---|---|
-| `API_TOKEN` | *(required unless `ALLOW_NO_AUTH=1`)* | Bearer token for `/jobs` endpoints (tenant `default`) |
-| `API_TOKENS`, `API_TOKENS_FILE` | *(empty)* | Per-tenant tokens: `tok1:alice,tok2:bob`, or a file with `token tenant` lines |
+| `API_TOKEN` | *(required unless `ALLOW_NO_AUTH=1`)* | Bearer token for `/jobs` endpoints (client `default`) |
+| `API_TOKENS`, `API_TOKENS_FILE` | *(empty)* | Per-client tokens: `tok1:alice,tok2:bob`, or a file with `token client` lines |
 | `ALLOW_NO_AUTH` | `0` | Set to `1` (with no tokens) to disable auth for localhost-only dev (`127.0.0.1`) |
 | `PORT` | `8000` | HTTP listen port |
 | `DATA_DIR` | `<tmp>/docx-agent` | Local state (`state/`, `blobs/` with `BACKEND=local`) and scratch (`work/`) |
@@ -222,8 +222,8 @@ Settings can be passed as environment variables or as `KEY=VALUE` lines in `$ENV
 | `AZURE_STORAGE_ACCOUNT` / `AZURE_STORAGE_CONNECTION_STRING`, `AZURE_NAME` | — , `docx` | Managed identity (account name) or connection string (Azurite, dev); queue/container name prefix |
 | `LLM_CONCURRENCY` | `8` (or `MAX_CONCURRENT_JOBS`) | Jobs one worker drives at once (mostly waiting on the model) |
 | `SANDBOX_SLOTS` | CPU count | Concurrent sandbox runs per worker/executor (FIFO; held only while code runs) |
-| `MAX_INFLIGHT_PER_TENANT` | `2` | Running jobs per tenant across all workers (others wait, round-robin) |
-| `MAX_ACTIVE_PER_TENANT`, `MAX_QUEUE_DEPTH` | `50`, `200` | Admission limits: beyond them `POST /jobs` returns `429` |
+| `MAX_INFLIGHT_PER_CLIENT` | `2` | Running jobs per client across all workers (others wait, round-robin) |
+| `MAX_ACTIVE_PER_CLIENT`, `MAX_QUEUE_DEPTH` | `50`, `200` | Admission limits: beyond them `POST /jobs` returns `429` |
 | `SMALL_JOB_BYTES` | `1048576` | Jobs with at most one upload below this size get priority 0 (served first) |
 | `JOB_DEADLINE_S` | `900` | Wall-clock budget per job from its first start (LLM and sandbox timeouts shrink to fit) |
 | `LEASE_S` | `120` | Queue lease; a heartbeat extends it every `LEASE_S/3`, a dead worker's job is reclaimed after it expires |
@@ -318,7 +318,7 @@ docker run --rm --network sbx -e SANDBOX_EXECUTOR_URL=http://ex:8000 -e SANDBOX_
 
 ### 1b. Scaling, Durability & Backend Tests (pytest)
 
-Contract tests run every backend (`local`, real `redis-server`, Azurite for Azure Storage); scheduling tests cover slot starvation, tenant fairness, admission, deadlines, retries/dead-lettering and drain/resume; chaos tests `kill -9` servers and workers and check that jobs resume from their checkpoint without paying for completed LLM turns again:
+Contract tests run every backend (`local`, real `redis-server`, Azurite for Azure Storage); scheduling tests cover slot starvation, client fairness, admission, deadlines, retries/dead-lettering and drain/resume; chaos tests `kill -9` servers and workers and check that jobs resume from their checkpoint without paying for completed LLM turns again:
 
 ```bash
 pip install pytest redis azure-storage-queue azure-storage-blob azure-identity python-docx openpyxl

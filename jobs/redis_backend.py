@@ -56,8 +56,8 @@ class RedisQueue(Queue):
         self._extend = self.r.register_script(EXTEND_LUA)
         self._remove_script = self.r.register_script(REMOVE_LUA)
 
-    def enqueue(self, job_id, tenant="default", priority=1, delay_s=0):
-        item = {"job_id": job_id, "tenant": tenant, "priority": str(0 if priority == 0 else 1)}
+    def enqueue(self, job_id, client="default", priority=1, delay_s=0):
+        item = {"job_id": job_id, "client": client, "priority": str(0 if priority == 0 else 1)}
         if delay_s > 0:
             self.r.zadd(self.delayed, {json.dumps(item, sort_keys=True): time.time() + delay_s})
         else:
@@ -72,7 +72,7 @@ class RedisQueue(Queue):
     @staticmethod
     def _lease_from(stream, msg, worker_id):
         msg_id, fields = msg
-        return Lease(fields["job_id"], (stream, msg_id, worker_id), fields.get("tenant", "default"),
+        return Lease(fields["job_id"], (stream, msg_id, worker_id), fields.get("client", "default"),
                      int(fields.get("priority", 1)))
 
     def _reclaim(self, worker_id, lease_s):
@@ -113,11 +113,11 @@ class RedisQueue(Queue):
 
     def nack(self, lease, delay_s=0):
         if self._remove(lease):
-            self.enqueue(lease.job_id, lease.tenant, lease.priority, delay_s)
+            self.enqueue(lease.job_id, lease.client, lease.priority, delay_s)
 
     def dead_letter(self, lease, reason):
         if self._remove(lease):
-            self.r.lpush(self.dead_key, json.dumps({"job_id": lease.job_id, "tenant": lease.tenant, "reason": reason}))
+            self.r.lpush(self.dead_key, json.dumps({"job_id": lease.job_id, "client": lease.client, "reason": reason}))
 
     def depth(self):
         n = self.r.zcard(self.delayed)
@@ -140,14 +140,14 @@ class RedisJobStore(JobStore):
     def _k(self, jid):
         return f"{self.p}:job:{jid}"
 
-    def _active(self, tenant):
-        return f"{self.p}:active:{tenant}"
+    def _active(self, client):
+        return f"{self.p}:active:{client}"
 
     def create(self, job):
         pipe = self.r.pipeline()
         pipe.set(self._k(job["id"]), json.dumps(job), nx=True)
         pipe.sadd(f"{self.p}:jobs", job["id"])
-        pipe.sadd(self._active(job.get("tenant", "default")), job["id"])
+        pipe.sadd(self._active(job.get("client", "default")), job["id"])
         pipe.execute()
 
     def get(self, jid):
@@ -169,19 +169,19 @@ class RedisJobStore(JobStore):
                     pipe.multi()
                     pipe.set(key, json.dumps(new))
                     if new["status"] in TERMINAL:
-                        pipe.srem(self._active(new.get("tenant", "default")), jid)
+                        pipe.srem(self._active(new.get("client", "default")), jid)
                     pipe.execute()
                     return new
                 except redis.WatchError:
                     continue
 
-    def list(self, status=None, tenant=None):
+    def list(self, status=None, client=None):
         ids = sorted(self.r.smembers(f"{self.p}:jobs"))
         out = []
         for i in range(0, len(ids), 200):
             for raw in self.r.mget([self._k(j) for j in ids[i:i + 200]]):
                 job = json.loads(raw) if raw else None
-                if job and (status is None or job["status"] == status) and (tenant is None or job.get("tenant") == tenant):
+                if job and (status is None or job["status"] == status) and (client is None or job.get("client") == client):
                     out.append(job)
         return out
 
@@ -191,17 +191,17 @@ class RedisJobStore(JobStore):
         pipe.delete(self._k(jid))
         pipe.srem(f"{self.p}:jobs", jid)
         if job:
-            pipe.srem(self._active(job.get("tenant", "default")), jid)
+            pipe.srem(self._active(job.get("client", "default")), jid)
         pipe.execute()
 
-    def count_active(self, tenant):
-        return self.r.scard(self._active(tenant))
+    def count_active(self, client):
+        return self.r.scard(self._active(client))
 
-    def claim_slot(self, tenant, jid, until, cap):
-        return bool(self._slot(keys=[f"{self.p}:slots:{tenant}"], args=[time.time(), jid, until, cap]))
+    def claim_slot(self, client, jid, until, cap):
+        return bool(self._slot(keys=[f"{self.p}:slots:{client}"], args=[time.time(), jid, until, cap]))
 
-    def release_slot(self, tenant, jid):
-        self.r.zrem(f"{self.p}:slots:{tenant}", jid)
+    def release_slot(self, client, jid):
+        self.r.zrem(f"{self.p}:slots:{client}", jid)
 
     def acquire_leader(self, name, holder, ttl_s):
         key = f"{self.p}:leader:{name}"

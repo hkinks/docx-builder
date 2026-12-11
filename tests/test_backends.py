@@ -24,8 +24,8 @@ def backend(request, tmp_path):
     return AzureJobStore(blobs), blobs, AzureQueue(qsc, prefix)
 
 
-def job(jid, tenant="a", status="queued"):
-    return {"id": jid, "tenant": tenant, "status": status, "created": time.time(), "version": 0, "steps": []}
+def job(jid, client="a", status="queued"):
+    return {"id": jid, "client": client, "status": status, "created": time.time(), "version": 0, "steps": []}
 
 
 def test_store_cas(backend):
@@ -43,7 +43,7 @@ def test_store_cas(backend):
     assert store.count_active("a") == 1
     store.update("j1", {"status": "done"}, expect={"status": ("running", "queued")})
     assert store.count_active("a") == 0
-    assert [j["id"] for j in store.list(status="done", tenant="a")] == ["j1"]
+    assert [j["id"] for j in store.list(status="done", client="a")] == ["j1"]
     store.delete("j1")
     assert store.get("j1") is None
 
@@ -54,7 +54,7 @@ def test_store_slots_and_leader(backend):
     assert store.claim_slot("a", "j1", now + 60, 2) and store.claim_slot("a", "j2", now + 60, 2)
     assert not store.claim_slot("a", "j3", now + 60, 2)
     assert store.claim_slot("a", "j1", now + 90, 2)  # re-claim (extend) is always allowed
-    assert store.claim_slot("b", "j9", now + 60, 2)  # other tenant unaffected
+    assert store.claim_slot("b", "j9", now + 60, 2)  # other client unaffected
     store.release_slot("a", "j2")
     assert store.claim_slot("a", "j3", now + 60, 2)
     assert store.claim_slot("c", "old", now - 1, 1) and store.claim_slot("c", "new", now + 60, 1)  # expired slot frees

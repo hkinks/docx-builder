@@ -21,7 +21,7 @@ network, secrets or files beyond the job's input and output.
 - VM-level isolation (gVisor, Kata, Firecracker, microVMs).
 - Multi-tenant hostile workloads on shared nodes (see risks in spec.md section 5).
 - Formats other than .docx (xlsx/pptx would reuse the same sandbox later).
-- UI, user accounts (tenants are token-based only), persistence beyond the job TTL.
+- UI, user accounts (clients are token-based only), persistence beyond the job TTL.
 
 ## Phases
 

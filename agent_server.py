@@ -44,21 +44,21 @@ def _int(name, default):
 
 
 def load_tokens():
-    """token -> tenant from API_TOKEN (tenant 'default'), API_TOKENS='tok:tenant,...', API_TOKENS_FILE."""
+    """token -> client from API_TOKEN (client 'default'), API_TOKENS='tok:client,...', API_TOKENS_FILE."""
     tokens = {}
     if os.environ.get("API_TOKEN"):
         tokens[os.environ["API_TOKEN"]] = "default"
     for pair in filter(None, os.environ.get("API_TOKENS", "").split(",")):
-        tok, _, tenant = pair.strip().partition(":")
-        tokens[tok] = tenant or "default"
+        tok, _, client = pair.strip().partition(":")
+        tokens[tok] = client or "default"
     if os.environ.get("API_TOKENS_FILE"):
         with open(os.environ["API_TOKENS_FILE"]) as f:
             for line in f:
                 parts = line.split()
                 if len(parts) >= 2 and not parts[0].startswith("#"):
                     tokens[parts[0]] = parts[1]
-    if any(not re.fullmatch(r"[\w.-]{1,64}", t) for t in tokens.values()):
-        raise SystemExit("tenant names must match [\\w.-]{1,64}")
+    if any(not re.fullmatch(r"[\w.-]{1,64}", c) for c in tokens.values()):
+        raise SystemExit("client names must match [\\w.-]{1,64}")
     return tokens
 
 
@@ -76,8 +76,8 @@ def load_config():
         "deadline_s": _int("JOB_DEADLINE_S", 900), "lease_s": _int("LEASE_S", 120),
         "max_attempts": _int("MAX_ATTEMPTS", 3), "retry_base_s": _int("RETRY_BASE_S", 5),
         "max_queue_age": _int("MAX_QUEUE_AGE", 3600),
-        "max_queue_depth": _int("MAX_QUEUE_DEPTH", 200), "tenant_cap": _int("MAX_INFLIGHT_PER_TENANT", 2),
-        "max_active_per_tenant": _int("MAX_ACTIVE_PER_TENANT", 50), "small_job_bytes": _int("SMALL_JOB_BYTES", 1 << 20),
+        "max_queue_depth": _int("MAX_QUEUE_DEPTH", 200), "client_cap": _int("MAX_INFLIGHT_PER_CLIENT", 2),
+        "max_active_per_client": _int("MAX_ACTIVE_PER_CLIENT", 50), "small_job_bytes": _int("SMALL_JOB_BYTES", 1 << 20),
         "shutdown_grace": _int("SHUTDOWN_GRACE_S", 30), "janitor_interval": _int("JANITOR_INTERVAL", 60),
         "outline_budget": _int("OUTLINE_BUDGET_BYTES", 60000), "uid_base": _int("SANDBOX_UID_BASE", 61000),
         "result_redirect": os.environ.get("RESULT_REDIRECT", "") == "1",
@@ -126,7 +126,7 @@ class App:
             if job["status"] in ("queued", "running"):
                 if job["status"] == "running":
                     job = self.store.update(job["id"], {"status": "queued", "worker": None})
-                self.queue.enqueue(job["id"], job.get("tenant", "default"), job.get("priority", 1))
+                self.queue.enqueue(job["id"], job.get("client", "default"), job.get("priority", 1))
                 log("job_recovered", job=job["id"])
         sweep_work_dir(self.cfg["work_dir"])
 
@@ -269,8 +269,8 @@ def stage_uploads(app, jid, uploads, fmt):
         shutil.rmtree(stage, ignore_errors=True)
 
 
-def new_job(jid, tenant, fmt, instruction, model, files, priority):
-    return {"id": jid, "tenant": tenant, "format": fmt, "instruction": instruction, "model": model,
+def new_job(jid, client, fmt, instruction, model, files, priority):
+    return {"id": jid, "client": client, "format": fmt, "instruction": instruction, "model": model,
             "has_input": bool(files), "files": files, "priority": priority, "created": time.time(),
             "status": "queued", "steps": [], "usage": {}, "attempt": 0, "requeues": 0, "version": 0, "error": None,
             "summary": None, "worker": None, "lease_until": 0, "started_at": None, "finished_at": None,
@@ -307,47 +307,47 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def tenant(self):
-        """Tenant of the caller, or None after replying 401."""
+    def client(self):
+        """Client ID of the caller, or None after replying 401."""
         cfg = self.app.cfg
         if not cfg["tokens"] and cfg["allow_no_auth"]:
             return "default"
         got = self.headers.get("authorization", "").encode()
         found = None
-        for tok, tenant in cfg["tokens"].items():  # check all: no early exit on the match
+        for tok, client in cfg["tokens"].items():  # check all: no early exit on the match
             if hmac.compare_digest(got, f"Bearer {tok}".encode()):
-                found = tenant
+                found = client
         if found is None:
             self.reply(401, {"error": "unauthorized"})
         return found
 
-    def _job_for(self, jid, tenant):
+    def _job_for(self, jid, client):
         job = self.app.store.get(jid)
-        return job if job and job.get("tenant", "default") == tenant else None
+        return job if job and job.get("client", "default") == client else None
 
     # ---------------------------------------------------------------- POST /jobs
     def do_POST(self):
         if self.path != "/jobs":
             return self.reply(404, {"error": "not found"})
-        tenant = self.tenant()
-        if tenant is None:
+        client = self.client()
+        if client is None:
             return None
         try:
-            self.reply(202, self._create(tenant))
+            self.reply(202, self._create(client))
         except BadRequest as e:
             headers = {"retry-after": "10"} if e.code in (429, 503) else None
             self.reply(e.code, {"error": str(e)}, headers=headers)
 
-    def _admit(self, tenant):
+    def _admit(self, client):
         app, cfg = self.app, self.app.cfg
         if app.draining.is_set():
             raise BadRequest(503, "server is shutting down")
         if app.queue.depth() >= cfg["max_queue_depth"]:
             METRICS.inc("admission_rejected", reason="queue_full")
             raise BadRequest(429, "queue is full, retry later")
-        if app.store.count_active(tenant) >= cfg["max_active_per_tenant"]:
-            METRICS.inc("admission_rejected", reason="tenant_active")
-            raise BadRequest(429, f"too many active jobs for this client (max {cfg['max_active_per_tenant']})")
+        if app.store.count_active(client) >= cfg["max_active_per_client"]:
+            METRICS.inc("admission_rejected", reason="client_active")
+            raise BadRequest(429, f"too many active jobs for this client (max {cfg['max_active_per_client']})")
 
     def _read_body(self):
         try:
@@ -361,19 +361,19 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             raise BadRequest(400, f"bad request: {type(e).__name__}") from None
 
-    def _create(self, tenant):
+    def _create(self, client):
         app = self.app
-        self._admit(tenant)
+        self._admit(client)
         instruction, uploads, model, fmt = self._read_body()
         uploads, fmt = validate_request(app.cfg, instruction, uploads, model, fmt)
         jid = uuid.uuid4().hex
         fmt, files = stage_uploads(app, jid, uploads, fmt) if uploads else (fmt or "docx", [])
         total = sum(len(d) for _, d in uploads)
         priority = 0 if len(files) <= 1 and total < app.cfg["small_job_bytes"] else 1
-        app.store.create(new_job(jid, tenant, fmt, instruction, model, files, priority))
-        app.queue.enqueue(jid, tenant, priority)
+        app.store.create(new_job(jid, client, fmt, instruction, model, files, priority))
+        app.queue.enqueue(jid, client, priority)
         METRICS.inc("jobs_created", priority=priority)
-        log("job_created", job=jid, tenant=tenant, format=fmt, files=len(files), priority=priority)
+        log("job_created", job=jid, client=client, format=fmt, files=len(files), priority=priority)
         return {"id": jid, "status": "queued", "format": fmt}
 
     # ---------------------------------------------------------------- GET
@@ -388,10 +388,10 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/jobs/([0-9a-f]{32})(/result)?", path)
         if not m:
             return self.reply(404, {"error": "not found"})
-        tenant = self.tenant()
-        if tenant is None:
+        client = self.client()
+        if client is None:
             return None
-        job = self._job_for(m.group(1), tenant)
+        job = self._job_for(m.group(1), client)
         if not job:
             return self.reply(404, {"error": "no such job"})
         if m.group(2):
@@ -425,12 +425,12 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(200, raw=METRICS.render().encode(), ctype="text/plain; version=0.0.4")
 
     def _list(self):
-        tenant = self.tenant()
-        if tenant is None:
+        client = self.client()
+        if client is None:
             return None
         q = dict(p.partition("=")[::2] for p in self.path.partition("?")[2].split("&") if p)
         status = q.get("status") or None
-        jobs = sorted(self.app.store.list(status=status, tenant=tenant), key=lambda j: -j["created"])[:100]
+        jobs = sorted(self.app.store.list(status=status, client=client), key=lambda j: -j["created"])[:100]
         return self.reply(200, {"jobs": [{k: j.get(k) for k in ("id", "status", "format", "error", "attempt",
                                                                  "created", "finished_at")} for j in jobs]})
 
@@ -454,10 +454,10 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/jobs/([0-9a-f]{32})", self.path.split("?")[0])
         if not m:
             return self.reply(404, {"error": "not found"})
-        tenant = self.tenant()
-        if tenant is None:
+        client = self.client()
+        if client is None:
             return None
-        job = self._job_for(m.group(1), tenant)
+        job = self._job_for(m.group(1), client)
         if not job:
             return self.reply(404, {"error": "no such job"})
         return self.reply(202, {"id": job["id"], "status": self._cancel(job)})

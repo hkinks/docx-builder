@@ -52,10 +52,10 @@ class FileJobStore(JobStore):
             self._save(self.jobs[jid])
             return json.loads(json.dumps(self.jobs[jid]))
 
-    def list(self, status=None, tenant=None):
+    def list(self, status=None, client=None):
         with self.lock:
             return [json.loads(json.dumps(j)) for j in self.jobs.values()
-                    if (status is None or j["status"] == status) and (tenant is None or j.get("tenant") == tenant)]
+                    if (status is None or j["status"] == status) and (client is None or j.get("client") == client)]
 
     def delete(self, jid):
         with self.lock:
@@ -65,13 +65,13 @@ class FileJobStore(JobStore):
             except FileNotFoundError:
                 pass
 
-    def count_active(self, tenant):
+    def count_active(self, client):
         with self.lock:
-            return sum(1 for j in self.jobs.values() if j.get("tenant") == tenant and j["status"] not in TERMINAL)
+            return sum(1 for j in self.jobs.values() if j.get("client") == client and j["status"] not in TERMINAL)
 
-    def claim_slot(self, tenant, jid, until, cap):
+    def claim_slot(self, client, jid, until, cap):
         with self.lock:
-            slots = self.slots[tenant]
+            slots = self.slots[client]
             now = time.time()
             for k in [k for k, t in slots.items() if t < now]:
                 del slots[k]
@@ -80,9 +80,9 @@ class FileJobStore(JobStore):
             slots[jid] = until
             return True
 
-    def release_slot(self, tenant, jid):
+    def release_slot(self, client, jid):
         with self.lock:
-            self.slots[tenant].pop(jid, None)
+            self.slots[client].pop(jid, None)
 
     def acquire_leader(self, name, holder, ttl_s):
         with self.lock:
@@ -149,20 +149,20 @@ class LocalBlobStore(BlobStore):
 
 
 class MemoryQueue(Queue):
-    """Priority classes (0 before 1), round-robin across tenants inside a class, leases with expiry."""
+    """Priority classes (0 before 1), round-robin across clients inside a class, leases with expiry."""
     durable = False
 
     def __init__(self):
         self.cond = threading.Condition()
-        self.ready = {0: collections.OrderedDict(), 1: collections.OrderedDict()}  # tenant -> deque
+        self.ready = {0: collections.OrderedDict(), 1: collections.OrderedDict()}  # client -> deque
         self.delayed, self.leased, self._dead = [], {}, []
         self.seq = itertools.count()
 
     def _push(self, item):
-        self.ready[item["priority"]].setdefault(item["tenant"], collections.deque()).append(item)
+        self.ready[item["priority"]].setdefault(item["client"], collections.deque()).append(item)
 
-    def enqueue(self, job_id, tenant="default", priority=1, delay_s=0):
-        item = {"job_id": job_id, "tenant": tenant, "priority": 0 if priority == 0 else 1}
+    def enqueue(self, job_id, client="default", priority=1, delay_s=0):
+        item = {"job_id": job_id, "client": client, "priority": 0 if priority == 0 else 1}
         with self.cond:
             if delay_s > 0:
                 heapq.heappush(self.delayed, (time.monotonic() + delay_s, next(self.seq), item))
@@ -179,14 +179,14 @@ class MemoryQueue(Queue):
 
     def _pop(self):
         for prio in (0, 1):
-            tenants = self.ready[prio]
-            if tenants:
-                tenant, items = next(iter(tenants.items()))
+            clients = self.ready[prio]
+            if clients:
+                client, items = next(iter(clients.items()))
                 item = items.popleft()
                 if items:
-                    tenants.move_to_end(tenant)  # round-robin: this tenant goes to the back
+                    clients.move_to_end(client)  # round-robin: this client goes to the back
                 else:
-                    del tenants[tenant]
+                    del clients[client]
                 return item
         return None
 
@@ -199,7 +199,7 @@ class MemoryQueue(Queue):
                 if item:
                     receipt = uuid.uuid4().hex
                     self.leased[receipt] = (item, time.monotonic() + lease_s)
-                    return Lease(item["job_id"], receipt, item["tenant"], item["priority"])
+                    return Lease(item["job_id"], receipt, item["client"], item["priority"])
                 left = end - time.monotonic()
                 if left <= 0:
                     return None
@@ -219,12 +219,12 @@ class MemoryQueue(Queue):
         with self.cond:
             item = self.leased.pop(lease.receipt, None)
         if item:
-            self.enqueue(item[0]["job_id"], item[0]["tenant"], item[0]["priority"], delay_s)
+            self.enqueue(item[0]["job_id"], item[0]["client"], item[0]["priority"], delay_s)
 
     def dead_letter(self, lease, reason):
         with self.cond:
             item = self.leased.pop(lease.receipt, None)
-            self._dead.append({"job_id": lease.job_id, "tenant": lease.tenant, "reason": reason})
+            self._dead.append({"job_id": lease.job_id, "client": lease.client, "reason": reason})
             return item
 
     def depth(self):

@@ -51,14 +51,14 @@ seccomp, rlimits; (4) container to host: whatever the container runtime gives (s
 
 | Request | Response |
 |---|---|
-| `POST /jobs` JSON `{"instruction": str, "docx_base64"?: str, "model"?: str}` or multipart fields `instruction`, `file`, `model` | 202 `{"id", "status": "queued"}`; 400 bad body / missing instruction / invalid docx / bad model name; 401; 413 too large; 429 + `Retry-After` queue full or tenant at `MAX_ACTIVE_PER_TENANT`; 503 draining |
+| `POST /jobs` JSON `{"instruction": str, "docx_base64"?: str, "model"?: str}` or multipart fields `instruction`, `file`, `model` | 202 `{"id", "status": "queued"}`; 400 bad body / missing instruction / invalid docx / bad model name; 401; 413 too large; 429 + `Retry-After` queue full or client at `MAX_ACTIVE_PER_CLIENT`; 503 draining |
 | `GET /jobs/{id}` | 200 `{"id", "status": queued/running/done/failed/dead/cancelled, "attempt", "created", "started_at", "finished_at", "deadline_at", "model", "usage": {input_tokens, output_tokens}, "error", "summary", "steps": [{"step", "model_text", "runs": [{"code", "exit_code", "timed_out", "stdout", "stderr", "outputs"}]}], "has_input", "age_s"}`; 401; 404 |
 | `GET /jobs/{id}/result` | 200 .docx (`application/vnd.openxmlformats-officedocument.wordprocessingml.document`); 409 not done; 401; 404 |
 | `GET /healthz` | 200 `{"ok", "provider", "max_steps", "formats", "role", "auth_required"}` (no auth) |
 | `GET /readyz` | 200 `{"ready": true}`; 503 while draining or when the backend is unreachable (no auth) |
-| `GET /metrics` | 200 Prometheus text (no auth; no tenant labels) |
-| `GET /jobs?status=` | 200 `{"jobs": [{"id", "status", "format", "error", "attempt", "created", "finished_at"}]}` (caller's tenant only, max 100) |
-| `DELETE /jobs/{id}` | 202 `{"id", "status": "cancelled" or "cancelling"}`; 404 for other tenants' jobs |
+| `GET /metrics` | 200 Prometheus text (no auth; no client labels) |
+| `GET /jobs?status=` | 200 `{"jobs": [{"id", "status", "format", "error", "attempt", "created", "finished_at"}]}` (caller's client only, max 100) |
+| `DELETE /jobs/{id}` | 202 `{"id", "status": "cancelled" or "cancelling"}`; 404 for other clients' jobs |
 
 Limits: instruction <= 20,000 chars; upload <= `MAX_UPLOAD_MB`; <= 3 tool calls per turn; outputs capped
 at 64 KiB per stream per run (model sees the last 3,000 chars).
@@ -76,7 +76,7 @@ See the table in [README.md](../README.md#agent-server). Secrets only via env or
 | Reading secrets/files | Landlock allow-list; env scrubbed; `/proc` not readable | Whole Python prefix and `/usr/lib` readable (keep secrets out of them) |
 | Kernel exploit from the sandbox | seccomp removes rare syscalls (bpf, io_uring, userfaultfd, keyctl, namespaces, mount) | Kernel shared with host: a bug in an allowed syscall escapes. Use gVisor/VM for hostile multi-tenant use |
 | Resource exhaustion | rlimits (NPROC relative to the uid's tasks), wall timeout, process-group kill and reap, disk/entry watchdog, optional per-run cgroup v2 (`SANDBOX_CGROUP`), FIFO `SANDBOX_SLOTS`, job deadline | Without `SANDBOX_CGROUP` total RAM of a job tree is bounded only by NPROC x AS; use the executor role in its own pod for hard totals |
-| Starvation / unfairness | LLM waits hold no sandbox slot; per-tenant in-flight cap and active-job cap; priority for small jobs; `429` admission | Redis/Azure queues are FIFO per priority class (fairness via caps, not round-robin) |
+| Starvation / unfairness | LLM waits hold no sandbox slot; per-client in-flight cap and active-job cap; priority for small jobs; `429` admission | Redis/Azure queues are FIFO per priority class (fairness via caps, not round-robin) |
 | Lost work on crash or deploy | Durable state (local files, Redis, Azure), leases + heartbeat, checkpoint after every LLM turn and step, SIGTERM drain, `MAX_ATTEMPTS` then dead-letter | The LLM turn in flight at a hard kill may be paid twice |
 | Side channels (CPU caches, timing) | none | Out of scope |
-| API abuse | per-tenant bearer tokens, tenant isolation of job ids, size limits, admission control, TTL | Tokens are static (no rotation endpoint, no per-tenant token budget) |
+| API abuse | per-client bearer tokens, client isolation of job ids, size limits, admission control, TTL | Tokens are static (no rotation endpoint, no per-client token budget) |

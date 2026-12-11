@@ -112,7 +112,7 @@ def test_llm_waits_do_not_hold_sandbox_slots(make_app):
     """Old design: a slot was held for the whole job, so 2 slots meant 2 jobs in flight. Now LLM waits
     overlap freely and only sandbox runs are limited."""
     ex = FakeExecutor(slots=2, run_s=0.2)
-    app = make_app({"LLM_CONCURRENCY": 8, "MOCK_DELAY": 0.5, "MAX_INFLIGHT_PER_TENANT": 16}, ex)
+    app = make_app({"LLM_CONCURRENCY": 8, "MOCK_DELAY": 0.5, "MAX_INFLIGHT_PER_CLIENT": 16}, ex)
     peak_busy = []
     t0 = time.time()
     ids = [submit(app) for _ in range(16)]
@@ -146,9 +146,9 @@ def test_fair_slots_fifo_and_timeout():
     assert order == [0, 1, 2, 3, 4]
 
 
-def test_tenant_cap_and_round_robin(make_app):
+def test_client_cap_and_round_robin(make_app):
     ex = FakeExecutor(slots=4, run_s=0.3)
-    app = make_app({"LLM_CONCURRENCY": 4, "MAX_INFLIGHT_PER_TENANT": 1}, ex)
+    app = make_app({"LLM_CONCURRENCY": 4, "MAX_INFLIGHT_PER_CLIENT": 1}, ex)
     a_ids = [submit(app, token="ta") for _ in range(4)]
     b_id = submit(app, token="tb")
     peak_a = 0
@@ -161,7 +161,7 @@ def test_tenant_cap_and_round_robin(make_app):
 
 
 def test_admission_isolation_cancel_list(make_app):
-    app = make_app({"MAX_QUEUE_DEPTH": 2, "MAX_ACTIVE_PER_TENANT": 3}, start_worker=False)
+    app = make_app({"MAX_QUEUE_DEPTH": 2, "MAX_ACTIVE_PER_CLIENT": 3}, start_worker=False)
     j1, _ = submit(app), submit(app)
     code, body, headers = call(app, "/jobs", "POST", {"instruction": MEMO})
     assert code == 429 and headers["retry-after"] == "10" and "queue" in body["error"]
@@ -176,12 +176,12 @@ def test_admission_isolation_cancel_list(make_app):
     assert code == 409
 
 
-def test_tenant_active_cap(make_app):
-    app = make_app({"MAX_ACTIVE_PER_TENANT": 1}, start_worker=False)
+def test_client_active_cap(make_app):
+    app = make_app({"MAX_ACTIVE_PER_CLIENT": 1}, start_worker=False)
     submit(app)
     code, body, _ = call(app, "/jobs", "POST", {"instruction": MEMO})
     assert code == 429 and "active jobs" in body["error"]
-    submit(app, token="tb")  # other tenant still admitted
+    submit(app, token="tb")  # other client still admitted
 
 
 def test_deadline(make_app):

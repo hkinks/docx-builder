@@ -83,7 +83,7 @@ class JobStore:      # job metadata + step log; must support compare-and-set on 
 class BlobStore:     # inputs, outputs, checkpoints; addressed by "jobs/<id>/in/<name>"
     put(key, path_or_bytes) / get_to_file(key, path) / delete_prefix(prefix) / list(prefix)
 class Queue:         # at-least-once delivery with leases
-    enqueue(job_id, priority, tenant) -> None
+    enqueue(job_id, priority, client) -> None
     lease(worker_id, timeout_s) -> Lease | None    # Lease(job_id, receipt, attempt)
     extend(lease, timeout_s) / ack(lease) / nack(lease, delay_s) / dead_letter(lease, reason)
     depth() -> int
@@ -94,14 +94,14 @@ a Docker build arg such as `--build-arg EXTRAS="redis azure"`):
 
 | Concern | `local` (default) | `redis` | `azure` |
 |---|---|---|---|
-| Queue | in-process priority deque + condition | Redis Streams + consumer group (`XREADGROUP`, `XAUTOCLAIM` for expired leases, `XACK`) | Azure Storage Queue (visibility timeout = lease, `update_message` = extend, `dequeue_count` → poison queue) **or** Service Bus (peek-lock, `renew_lock`, native DLQ, sessions for per-tenant ordering) |
+| Queue | in-process priority deque + condition | Redis Streams + consumer group (`XREADGROUP`, `XAUTOCLAIM` for expired leases, `XACK`) | Azure Storage Queue (visibility timeout = lease, `update_message` = extend, `dequeue_count` → poison queue) **or** Service Bus (peek-lock, `renew_lock`, native DLQ, sessions for per-client ordering) |
 | Job store | JSON file per job in `DATA_DIR/state/jobs/<id>.json` (atomic `os.replace`) | Redis string `job:<id>` (JSON); CAS via `WATCH`/`MULTI`; Lua for slot claims and lease extension | Blob `state/jobs/<id>.json` with ETag `If-Match` = CAS (Table Storage caps string properties at 64 KiB, too small for step logs) |
 | Blob store | `DATA_DIR/blobs/...` (or a shared RWX volume) | shared volume or S3-compatible store | Azure Blob Storage (lifecycle rule deletes after TTL) |
 | Auth to backend | n/a | `REDIS_URL` with TLS + password from env file | Managed identity (`DefaultAzureCredential`); no connection strings in env |
 
 Recommendation: implement `local` and `redis` first (Redis Streams covers leases, reclaim, and depth for
 autoscaling in one dependency), then `azure` with **Storage Queue + Blob + Table**. That is the cheapest
-combination, and KEDA can scale on it. Use Service Bus only if per-tenant ordering or dead-letter tooling
+combination, and KEDA can scale on it. Use Service Bus only if per-client ordering or dead-letter tooling
 is needed.
 
 ### 2.2 Job state machine
@@ -149,7 +149,7 @@ queued ──lease──▶ running ──▶ done
   workers as **Container Apps Jobs** (event-driven, one execution per message), which gives one job per
   container and a clean restart for free.
 * **Global concurrency/budget:** `MAX_CONCURRENT_JOBS` becomes per worker; the global limit is
-  `replicas × per-worker`. A global token budget per tenant per hour is optional (Redis `INCRBY` with TTL /
+  `replicas × per-worker`. A global token budget per client per hour is optional (Redis `INCRBY` with TTL /
   Table counter).
 * **Health:** `/healthz` (liveness) vs `/readyz` (backend reachable, not draining); worker exposes
   `/metrics`: queue depth, lease age, step latency, LLM latency, sandbox latency, attempts, dead count.
@@ -162,14 +162,14 @@ queued ──lease──▶ running ──▶ done
    no sandbox slot. Outline extraction uses the sandbox slot per file, and multi-file outlines run in
    parallel up to the free slots.
 2. **Fair, ordered queueing.** Replace the semaphore with an explicit queue: priority (small jobs first:
-   no upload / small upload), then FIFO, then round-robin across tenants (deficit round-robin keyed by
-   token id; requires per-tenant tokens, which the spec lists as residual risk "single shared token").
-   Redis: one stream per priority class plus a per-tenant in-flight counter; Azure: one queue per
-   priority class, or Service Bus sessions keyed by tenant.
-3. **Per-tenant caps.** `MAX_INFLIGHT_PER_TENANT` (e.g. 2): a worker that leases a job over the cap
+   no upload / small upload), then FIFO, then round-robin across clients (deficit round-robin keyed by
+   token id; requires per-client tokens, which the spec lists as residual risk "single shared token").
+   Redis: one stream per priority class plus a per-client in-flight counter; Azure: one queue per
+   priority class, or Service Bus sessions keyed by client.
+3. **Per-client caps.** `MAX_INFLIGHT_PER_CLIENT` (e.g. 2): a worker that leases a job over the cap
    nacks it with a short delay instead of running it.
 4. **Admission control.** `POST /jobs` returns `429` + `Retry-After` when queue depth >
-   `MAX_QUEUE_DEPTH` or the tenant has more than `MAX_QUEUED_PER_TENANT`. No thread is created per queued
+   `MAX_QUEUE_DEPTH` or the client has more than `MAX_ACTIVE_PER_CLIENT`. No thread is created per queued
    job (workers pull).
 5. **Deadlines.** `JOB_DEADLINE_S` (default 900) for the whole job, checked before each LLM call and
    sandbox run; the remaining time also caps the LLM HTTP timeout. Exceeded → `failed: deadline`.
@@ -199,7 +199,7 @@ plan.md listed as a non-goal, without running our own VM infrastructure.
 |---|---|---|---|
 | A | Fix review findings 1, 2, 4 to 7; short-term mitigation for 3 | Regression tests for escape and outline truncation; `test_sandbox.py` signal test on ABI < 6 | done: `test_describe_input_cannot_close_document_tag`, `test_outline_byte_budget`, `signals_denied` case (filter forced on) |
 | B | Extract `JobStore`/`BlobStore`/`Queue` interfaces with `local` backends; `ROLE=all` unchanged behaviour; `finished_at`, `attempt`, `deadline_at` fields | All mock scenarios pass; no API change | done: 32/32 mock scenarios (18 without canned mock skipped, as before) |
-| C | Starvation fixes in local mode: split LLM/sandbox pools, deadline, admission control (429), ordered queue, per-tenant tokens + caps (`API_TOKENS` file: token → tenant) | Load test: 50 queued jobs with slow fake LLM → sandbox slots never idle while runnable work exists; p95 queue wait bounded; one tenant cannot exceed its cap | done: `test_llm_waits_do_not_hold_sandbox_slots` (16 jobs, 2 slots: ~3 s instead of ~9.6 s), `test_tenant_cap_and_round_robin`, `test_admission_*`, `test_deadline`, `test_fair_slots_fifo_and_timeout` |
+| C | Starvation fixes in local mode: split LLM/sandbox pools, deadline, admission control (429), ordered queue, per-client tokens + caps (`API_TOKENS` file: token → client) | Load test: 50 queued jobs with slow fake LLM → sandbox slots never idle while runnable work exists; p95 queue wait bounded; one client cannot exceed its cap | done: `test_llm_waits_do_not_hold_sandbox_slots` (16 jobs, 2 slots: ~3 s instead of ~9.6 s), `test_client_cap_and_round_robin`, `test_admission_*`, `test_deadline`, `test_fair_slots_fifo_and_timeout` |
 | D | Durability: checkpoints, leases/heartbeat, startup recovery, graceful shutdown, orphan sweep | Chaos test: `kill -9` the server mid-step → job resumes from the checkpoint after restart and finishes; SIGTERM drains without losing jobs | done: `test_kill9_then_restart_resumes`, `test_sigterm_drains_then_resumes` (no LLM turn paid twice), `test_drain_checkpoints_and_resume_skips_paid_turns` |
 | E | Redis backend (Streams, hash store, leader lock); docker-compose with 2 API + 2 worker replicas + Redis | Same scenario suite green against the compose stack via a load balancer; kill a worker → job reclaimed | done: 32/32 through nginx on `deploy/docker-compose.redis.yml`; `docker kill` of the owning worker and of `api1` → job reclaimed after the lease, resumed at step 1, done |
 | F | Azure backend (Storage Queue + Blob, managed identity); Container Apps manifests / Bicep with KEDA rules; optional Container Apps Jobs worker mode | Scenario suite green on a dev Azure environment; scale 0 → N → 0 on queue depth | done against **Azurite** (contract tests + multi-replica reclaim); `deploy/azure/main.bicep` compiles with `bicep build` without warnings. Not run on a live Azure subscription (none available here) |
@@ -216,7 +216,7 @@ The recommendations were taken (no answer to the open questions was given before
 1. **Dependencies:** the core stays stdlib-only; `redis` and `azure-*` are optional extras
    (`pip install .[redis]`, `.[azure]`, Docker `--build-arg EXTRAS=...`), imported only when selected.
 2. **Azure queue flavour:** Storage Queue (Service Bus not implemented).
-3. **Tenancy:** per-tenant tokens (`API_TOKENS`, `API_TOKENS_FILE`); `API_TOKEN` maps to tenant `default`.
+3. **Client auth:** per-client tokens (`API_TOKENS`, `API_TOKENS_FILE`); `API_TOKEN` maps to client `default`.
 4. **Executor isolation:** Landlock/seccomp in a separate executor pod by default; ACA dynamic sessions as
    an option (`EXECUTOR_AUTH=aca-sessions`).
 5. **`agy-cli`:** not resumable; a retried job restarts from step 1 (noted in its step log).
@@ -239,8 +239,8 @@ Deviations from the plan above:
 - One `BACKEND` switch instead of separate `QUEUE_BACKEND`/`JOB_STORE`/`BLOB_STORE`; Redis uses a shared
   volume (`BLOB_DIR`) for files.
 - Azure job state lives in Blob Storage (ETag CAS), not Table Storage (64 KiB property limit).
-- Per-tenant fairness: the in-memory queue does true round-robin across tenants; Redis and Azure queues
-  are FIFO per priority class, and fairness comes from the per-tenant in-flight cap (capped tenants'
+- Per-client fairness: the in-memory queue does true round-robin across clients; Redis and Azure queues
+  are FIFO per priority class, and fairness comes from the per-client in-flight cap (capped clients'
   messages are deferred for 2 s). Azure slot claims are list-then-create, so a cap can be exceeded briefly.
 - Review finding 5 (`agy-cli` argv limit): agy reads no prompt from stdin in print mode, so prompts above
   128 KiB now fail with a clear error instead of `E2BIG`; the outline byte budget keeps normal jobs far

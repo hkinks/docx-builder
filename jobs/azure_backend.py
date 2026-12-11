@@ -5,7 +5,7 @@ its visibility timeout is the lease length, update_message() extends it and retu
 Blobs and job state: one Blob container. Job documents are blobs `state/jobs/<id>.json` updated with
 ETag compare-and-set (Table Storage caps string properties at 64 KiB, too small for step logs).
 Auth: AZURE_STORAGE_CONNECTION_STRING (Azurite, dev) or AZURE_STORAGE_ACCOUNT + managed identity.
-Per-tenant slot claims are list-then-create, so a tenant can briefly exceed its cap by a race.
+Per-client slot claims are list-then-create, so a client can briefly exceed its cap by a race.
 """
 import datetime, json, time
 
@@ -48,9 +48,9 @@ class AzureQueue(Queue):
         for q in self.queues + [self.poison]:
             _ensure(q.create_queue)
 
-    def enqueue(self, job_id, tenant="default", priority=1, delay_s=0):
+    def enqueue(self, job_id, client="default", priority=1, delay_s=0):
         prio = 0 if priority == 0 else 1
-        body = json.dumps({"job_id": job_id, "tenant": tenant, "priority": prio})
+        body = json.dumps({"job_id": job_id, "client": client, "priority": prio})
         self.queues[prio].send_message(body, visibility_timeout=int(delay_s) or None)
 
     def lease(self, worker_id, lease_s, wait_s=1.0):
@@ -60,7 +60,7 @@ class AzureQueue(Queue):
                 for msg in q.receive_messages(max_messages=1, visibility_timeout=int(lease_s)):
                     item = json.loads(msg.content)
                     return Lease(item["job_id"], [q, msg.id, msg.pop_receipt, msg.dequeue_count],
-                                 item.get("tenant", "default"), item.get("priority", 1))
+                                 item.get("client", "default"), item.get("priority", 1))
             if time.monotonic() >= end:
                 return None
             time.sleep(min(0.5, max(0.05, end - time.monotonic())))
@@ -92,7 +92,7 @@ class AzureQueue(Queue):
                 raise
 
     def dead_letter(self, lease, reason):
-        self.poison.send_message(json.dumps({"job_id": lease.job_id, "tenant": lease.tenant, "reason": reason}))
+        self.poison.send_message(json.dumps({"job_id": lease.job_id, "client": lease.client, "reason": reason}))
         self.ack(lease)
 
     def depth(self):
@@ -167,7 +167,7 @@ class AzureJobStore(JobStore):
 
     def create(self, job):
         self.c.upload_blob(self._k(job["id"]), json.dumps(job), overwrite=False)
-        self.c.upload_blob(f"state/active/{job.get('tenant', 'default')}/{job['id']}", b"", overwrite=True)
+        self.c.upload_blob(f"state/active/{job.get('client', 'default')}/{job['id']}", b"", overwrite=True)
 
     def get(self, jid):
         try:
@@ -189,7 +189,7 @@ class AzureJobStore(JobStore):
             except ResourceModifiedError:
                 continue
             if new["status"] in TERMINAL:
-                self._delete_quiet(f"state/active/{new.get('tenant', 'default')}/{jid}")
+                self._delete_quiet(f"state/active/{new.get('client', 'default')}/{jid}")
             return new
 
     def _delete_quiet(self, name):
@@ -198,14 +198,14 @@ class AzureJobStore(JobStore):
         except ResourceNotFoundError:
             pass
 
-    def list(self, status=None, tenant=None):
+    def list(self, status=None, client=None):
         out = []
         for b in self.c.list_blobs(name_starts_with="state/jobs/"):
             try:
                 job = self._read(b.name)[0]
             except ResourceNotFoundError:
                 continue
-            if (status is None or job["status"] == status) and (tenant is None or job.get("tenant") == tenant):
+            if (status is None or job["status"] == status) and (client is None or job.get("client") == client):
                 out.append(job)
         return out
 
@@ -213,13 +213,13 @@ class AzureJobStore(JobStore):
         job = self.get(jid)
         self._delete_quiet(self._k(jid))
         if job:
-            self._delete_quiet(f"state/active/{job.get('tenant', 'default')}/{jid}")
+            self._delete_quiet(f"state/active/{job.get('client', 'default')}/{jid}")
 
-    def count_active(self, tenant):
-        return sum(1 for _ in self.c.list_blobs(name_starts_with=f"state/active/{tenant}/"))
+    def count_active(self, client):
+        return sum(1 for _ in self.c.list_blobs(name_starts_with=f"state/active/{client}/"))
 
-    def claim_slot(self, tenant, jid, until, cap):
-        prefix, now, live = f"state/slots/{tenant}/", time.time(), 0
+    def claim_slot(self, client, jid, until, cap):
+        prefix, now, live = f"state/slots/{client}/", time.time(), 0
         for b in self.c.list_blobs(name_starts_with=prefix, include=["metadata"]):
             if float((b.metadata or {}).get("until", 0)) < now:
                 self._delete_quiet(b.name)
@@ -230,8 +230,8 @@ class AzureJobStore(JobStore):
         self.c.upload_blob(prefix + jid, b"", overwrite=True, metadata={"until": str(until)})
         return True
 
-    def release_slot(self, tenant, jid):
-        self._delete_quiet(f"state/slots/{tenant}/{jid}")
+    def release_slot(self, client, jid):
+        self._delete_quiet(f"state/slots/{client}/{jid}")
 
     def acquire_leader(self, name, holder, ttl_s):
         key, meta = f"state/leader/{name}", {"holder": holder, "until": str(time.time() + ttl_s)}

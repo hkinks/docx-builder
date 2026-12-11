@@ -20,7 +20,7 @@ class LeaseLost(Exception):
 class Lease:
     job_id: str
     receipt: object
-    tenant: str = "default"
+    client: str = "default"
     priority: int = 1
 
 
@@ -41,11 +41,11 @@ class JobStore:
     def create(self, job): raise NotImplementedError
     def get(self, jid): raise NotImplementedError  # -> dict or None
     def update(self, jid, patch, expect=None): raise NotImplementedError  # -> new dict; Conflict, KeyError
-    def list(self, status=None, tenant=None): raise NotImplementedError
+    def list(self, status=None, client=None): raise NotImplementedError
     def delete(self, jid): raise NotImplementedError
-    def count_active(self, tenant): raise NotImplementedError  # queued + running jobs of a tenant
-    def claim_slot(self, tenant, jid, until, cap): raise NotImplementedError  # per-tenant in-flight cap
-    def release_slot(self, tenant, jid): raise NotImplementedError
+    def count_active(self, client): raise NotImplementedError  # queued + running jobs of a client
+    def claim_slot(self, client, jid, until, cap): raise NotImplementedError  # per-client in-flight cap
+    def release_slot(self, client, jid): raise NotImplementedError
     def acquire_leader(self, name, holder, ttl_s): raise NotImplementedError
     def ping(self): return True
 
@@ -88,7 +88,7 @@ class BlobStore:
 class Queue:
     durable = True  # False: messages are lost on restart, recover them from the JobStore
 
-    def enqueue(self, job_id, tenant="default", priority=1, delay_s=0): raise NotImplementedError
+    def enqueue(self, job_id, client="default", priority=1, delay_s=0): raise NotImplementedError
     def lease(self, worker_id, lease_s, wait_s=1.0): raise NotImplementedError  # -> Lease or None
     def extend(self, lease, lease_s): raise NotImplementedError  # LeaseLost
     def ack(self, lease): raise NotImplementedError
