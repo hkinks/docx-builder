@@ -52,10 +52,12 @@ Both `.docx` and `.xlsx` files are **ZIP archives** (Open Packaging Conventions 
 
 ![docx-builder end-to-end flow](docs/flow.png)
 
-1. **Upload & Pre-Check (if editing an existing file):**
-   - `POST /jobs` detects the format (`docx` or `xlsx` from the `format` field, filename extension, or ZIP members), saves the file to `<job>/in/input.<ext>`, and runs `sandbox_run.validate_ooxml()` before queueing—rejecting invalid zips, missing `[Content_Types].xml` or format markers (`word/document.xml` / `xl/workbook.xml`), path traversal entries, macro files (`vbaProject.bin`, `macroEnabled`), and zip bombs (streaming uncompressed size cap).
-2. **Safe Outline Extraction:**
-   - The server spawns a short sandbox run calling `docxhelpers.outline(INPUT_DOCX)` or `xlsxhelpers.outline(INPUT_XLSX)` so the parent server **never parses untrusted XML**.
+1. **Submit, Pre-Check & Durable Enqueue:**
+   - `POST /jobs` maps the token to a tenant, applies admission control (`429` + `Retry-After` when the queue or the tenant is full, `503` while draining), and detects the format (`docx` or `xlsx` from the `format` field, filename extension, or ZIP members).
+   - Every upload is checked with `sandbox_run.validate_ooxml()` in a private temp dir before it is stored as a blob (`jobs/<id>/in/`), the job document is created and the job is enqueued (small jobs first)—rejecting invalid zips, missing `[Content_Types].xml` or format markers (`word/document.xml` / `xl/workbook.xml`), path traversal entries, macro files (`vbaProject.bin`, `macroEnabled`), and zip bombs (streaming uncompressed size cap).
+2. **Lease, Admit & Safe Outline Extraction:**
+   - A worker thread (on any replica) leases the job, runs admission checks (cancelled, too many attempts, too old, tenant in-flight cap), claims it with a compare-and-set (`attempt+1`, deadline) and starts a heartbeat that keeps its lease alive. If a checkpoint exists, it resumes from there instead of starting over.
+   - The worker spawns a short sandbox run per upload (in parallel, byte-budgeted) calling `docxhelpers.outline(INPUT_DOCX)` or `xlsxhelpers.outline(INPUT_XLSX)` so the parent server **never parses untrusted XML**.
    - Word outlines include paragraphs, styles, tables, sections, headers/footers, and comments; Excel outlines include sheet names, dimensions, preview rows/formulas, freeze panes, AutoFilters, merged cells, tables, and charts.
 3. **LLM Script Generation:**
    - The model receives [prompts/system.md](prompts/system.md) (Word) or [prompts/xlsx.md](prompts/xlsx.md) (Excel) plus the user instruction and the JSON-escaped `<document>` outline.
@@ -63,9 +65,10 @@ Both `.docx` and `.xlsx` files are **ZIP archives** (Open Packaging Conventions 
    - **Excel (`.xlsx`):** Uses `openpyxl` + [sandbox_lib/xlsxhelpers.py](sandbox_lib/xlsxhelpers.py) with live Excel formulas (`=SUM`, `=IF`, cross-sheet refs) and helpers (`style_header_row`, `set_range_borders`, `autofit_columns`, `format_range`, `replace_everywhere`, `append_summary_row`, `add_table`, `add_bar_chart`, `add_line_chart`, `add_highlight_rule`, `add_comment`, `set_print_setup`).
 4. **Sandboxed Execution & Self-Correction:**
    - Each script runs inside `sandbox_run.py` with preset variables (`INPUT_DOCX`/`OUTPUT_DOCX` or `INPUT_XLSX`/`OUTPUT_XLSX`, plus `INPUT_FILE`, `OUTPUT_FILE`, `INPUT_DIR`).
-   - Capped `stdout`, `stderr`, exit code, and output validation results are fed back to the LLM. If a script raises an error or fails validation, the model fixes the failing step and retries (up to `MAX_STEPS`).
+   - Capped `stdout`, `stderr`, exit code, and output validation results are fed back to the LLM. If a script raises an error or fails validation, the model fixes the failing step and retries (up to `MAX_STEPS`, within `JOB_DEADLINE_S`).
+   - A sandbox slot is held only while code runs (FIFO, `SANDBOX_SLOTS`), never while the model thinks. Every LLM turn and every step is checkpointed (transcript + `out/` snapshot), so a crashed or drained worker's job is resumed elsewhere without repeating paid turns.
 5. **Post-Run Validation & Download:**
-   - When the model finishes, `agent_server.py` verifies `output.<ext>` exists, is a regular file, and passes `validate_ooxml()`. The job moves to `done`, and the client downloads the verified `.docx` or `.xlsx` from `GET /jobs/{id}/result`.
+   - When the model finishes, the worker verifies `output.<ext>` exists, is a regular file, and passes `validate_ooxml()`, stores it as the result blob, and settles the job (`done`; or `failed`, `cancelled`, requeued on drain, retried on transient errors, `dead` after `MAX_ATTEMPTS`). The client downloads the verified `.docx` or `.xlsx` from `GET /jobs/{id}/result`; a leader-elected janitor deletes jobs `JOB_TTL` after they finish.
 
 ---
 
