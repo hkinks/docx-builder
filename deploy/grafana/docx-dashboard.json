@@ -1,0 +1,29 @@
+{
+  "title": "docx-builder",
+  "uid": "docx-builder",
+  "schemaVersion": 39,
+  "time": {"from": "now-6h", "to": "now"},
+  "templating": {"list": [{"name": "ds", "type": "datasource", "query": "prometheus"}]},
+  "panels": [
+    {"id": 1, "type": "timeseries", "title": "Queue depth (waiting jobs)", "gridPos": {"x": 0, "y": 0, "w": 8, "h": 8},
+     "datasource": {"uid": "${ds}"}, "targets": [{"expr": "max(docx_queue_depth)", "legendFormat": "waiting"}]},
+    {"id": 2, "type": "timeseries", "title": "Queue wait (avg seconds, 5m)", "gridPos": {"x": 8, "y": 0, "w": 8, "h": 8},
+     "datasource": {"uid": "${ds}"},
+     "targets": [{"expr": "sum(rate(docx_queue_wait_seconds_sum[5m])) / sum(rate(docx_queue_wait_seconds_count[5m]))", "legendFormat": "avg wait"}]},
+    {"id": 3, "type": "timeseries", "title": "Jobs settled by status (per min)", "gridPos": {"x": 16, "y": 0, "w": 8, "h": 8},
+     "datasource": {"uid": "${ds}"}, "targets": [{"expr": "sum by (status) (rate(docx_jobs_settled_total[5m])) * 60", "legendFormat": "{{status}}"}]},
+    {"id": 4, "type": "timeseries", "title": "Sandbox slots: in use / waiters", "gridPos": {"x": 0, "y": 8, "w": 8, "h": 8},
+     "datasource": {"uid": "${ds}"},
+     "targets": [{"expr": "sum(docx_sandbox_slots_in_use)", "legendFormat": "in use"}, {"expr": "sum(docx_sandbox_slot_waiters)", "legendFormat": "waiting"}]},
+    {"id": 5, "type": "timeseries", "title": "LLM turn and sandbox run latency (avg seconds)", "gridPos": {"x": 8, "y": 8, "w": 8, "h": 8},
+     "datasource": {"uid": "${ds}"},
+     "targets": [{"expr": "sum(rate(docx_llm_turn_seconds_sum[5m])) / sum(rate(docx_llm_turn_seconds_count[5m]))", "legendFormat": "llm turn"},
+                 {"expr": "sum(rate(docx_sandbox_run_seconds_sum[5m])) / sum(rate(docx_sandbox_run_seconds_count[5m]))", "legendFormat": "sandbox run"}]},
+    {"id": 6, "type": "stat", "title": "Dead / retried / resumed / admission rejects (24h)", "gridPos": {"x": 16, "y": 8, "w": 8, "h": 8},
+     "datasource": {"uid": "${ds}"},
+     "targets": [{"expr": "sum(increase(docx_jobs_settled_total{status=\"dead\"}[24h]))", "legendFormat": "dead"},
+                 {"expr": "sum(increase(docx_jobs_settled_total{status=\"retry\"}[24h]))", "legendFormat": "retried"},
+                 {"expr": "sum(increase(docx_jobs_resumed_total[24h]))", "legendFormat": "resumed"},
+                 {"expr": "sum(increase(docx_admission_rejected_total[24h]))", "legendFormat": "429s"}]}
+  ]
+}

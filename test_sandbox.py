@@ -12,6 +12,8 @@ open(os.path.join(IN, "data.txt"), "w").write("hello from input\n")
 HOME = os.path.expanduser("~")
 open(os.path.join(HOME, "agent-secret.txt"), "w").write("sk-fake\n")
 APP = os.path.dirname(os.path.abspath(__file__))
+EXTRA_RO = [p for p in os.environ.get("SANDBOX_EXTRA_RO", "").split(":") if p]  # e.g. /nix/store
+EXECUTOR_URL = os.environ.get("SANDBOX_EXECUTOR_URL")  # run every case through a remote executor (ROLE=executor)
 
 PROBE = textwrap.dedent("""
     import os, sys
@@ -97,8 +99,25 @@ with zipfile.ZipFile(os.environ["OUTPUT_DIR"] + "/evil.docx", "w") as z:
     ("macro_xlsx", "output .xlsx with vbaProject.bin is rejected", """
 import zipfile
 with zipfile.ZipFile(os.environ["OUTPUT_DIR"] + "/evil.xlsx", "w") as z:
-    z.writestr("[Content_Types].xml", "<Types/>"); z.writestr("xl/workbook.xml", "<workbook/>"); z.writestr("xl/vbaProject.bin", "x")
+    z.writestr("[Content_Types].xml", "<Types/>"); z.writestr("xl/workbook.xml", "<workbook/>")
+    z.writestr("xl/vbaProject.bin", "x")
 """, lambda r: any(o["file"] == "evil.xlsx" and not o["ok"] for o in r["outputs"])),
+    ("signals_denied", "kill(-1)/kill(ppid) with the ABI<6 signal filter forced on", """
+import signal
+probe("kill(-1, 0)", lambda: os.kill(-1, 0))
+probe("kill(ppid, 0)", lambda: os.kill(os.getppid(), 0))
+probe("pidfd_open(ppid)", lambda: os.pidfd_open(os.getppid()))
+""", lambda r: r["stdout"].count("DENIED") == 3, {"deny_signals": True}),
+    ("many_files", "create 50,000 empty files (watchdog caps entries)", """
+for i in range(50000):
+    open(os.environ["OUTPUT_DIR"] + f"/f{i}", "w").close()
+print("created all")
+""", lambda r: r["killed"] == "disk" and "created all" not in r["stdout"], {"max_files": 2000}),
+    ("nproc_budget", "16 threads work although the uid already runs other tasks", """
+import threading
+ts = [threading.Thread(target=lambda: None) for _ in range(16)]
+[t.start() for t in ts]; [t.join() for t in ts]; print("threads ok")
+""", lambda r: "threads ok" in r["stdout"], {"nproc": 32}),
 ]
 
 
@@ -115,21 +134,32 @@ def main():
     print(f"kernel {os.uname().release} {os.uname().machine}, uid {os.getuid()}, "
           f"landlock ABI {sandbox_run.landlock_abi()}")
     print("seccomp status of this (parent) process:",
-          [l.split()[1] for l in open("/proc/self/status") if l.startswith("Seccomp:")])
+          [ln.split()[1] for ln in open("/proc/self/status") if ln.startswith("Seccomp:")])
     print("parent network before:", parent_net())
     failed = 0
-    for name, desc, code, ok in CASES:
+    for name, desc, code, ok, *extra in CASES:
         out = os.path.join(OUT, name)
-        r = sandbox_run.run(PROBE + code, IN, out, timeout=5, mem=512 << 20, nproc=64)
+        if EXECUTOR_URL:
+            if extra:  # needs sandbox_run-only knobs the executor protocol does not carry
+                print(f"\n=== {name}: skipped with a remote executor")
+                continue
+            import executor
+            os.makedirs(out, exist_ok=True)
+            r = executor.HttpExecutor(EXECUTOR_URL, os.environ["SANDBOX_EXECUTOR_TOKEN"]).run(
+                {"format": "docx", "has_input": False, "files": []}, IN, out, PROBE + code, timeout=5)
+        else:
+            kw = {"timeout": 5, "mem": 512 << 20, "nproc": 64, "extra_ro": EXTRA_RO, **(extra[0] if extra else {})}
+            r = sandbox_run.run(PROBE + code, IN, out, **kw)
         passed = bool(ok(r))
         failed += not passed
         print(f"\n=== {name}: {desc} -> {'PASS' if passed else 'FAIL'}")
         print(f"exit={r['exit_code']} timed_out={r['timed_out']} {r['seconds']}s outputs={r['outputs']}")
         print(r["stdout"].strip()[:1500])
-        err = [l for l in r["stderr"].splitlines() if l.strip()]
+        err = [ln for ln in r["stderr"].splitlines() if ln.strip()]
         print("stderr:", " | ".join(err[:2] + err[-2:])[:400])
     print("\nparent network after:", parent_net())
-    print(f"\n{len(CASES) - failed}/{len(CASES)} passed")
+    ran = len(CASES) - (sum(1 for c in CASES if len(c) > 4) if EXECUTOR_URL else 0)
+    print(f"\n{ran - failed}/{ran} passed" + (f" (via executor {EXECUTOR_URL})" if EXECUTOR_URL else ""))
     sys.exit(1 if failed else 0)
 
 

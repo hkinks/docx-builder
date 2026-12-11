@@ -6,7 +6,7 @@
 --models is an escalation list: a scenario is retried with the next model only if the previous failed.
 With LLM_PROVIDER=mock on the server, scenarios without a canned solution are skipped.
 """
-import argparse, base64, glob, io, json, os, sys, tempfile, time, urllib.error, urllib.request, uuid, zipfile
+import argparse, glob, io, json, os, sys, tempfile, time, urllib.error, urllib.request, uuid, zipfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import docx, openpyxl
@@ -49,7 +49,8 @@ def run_one(a, s, model, data, extra=()):
     if data is None:
         body, ctype = json.dumps(fields).encode(), "application/json"
     else:
-        body, ctype = multipart(fields, data, filename=(f"{s['inputs'][0]}.docx" if s.get("inputs") else f"input.{fmt}"), extra_files=extra)
+        filename = f"{s['inputs'][0]}.docx" if s.get("inputs") else f"input.{fmt}"
+        body, ctype = multipart(fields, data, filename=filename, extra_files=extra)
     t0 = time.time()
     code, resp = call(a.url + "/jobs", a.token, "POST", body, ctype)
     if s.get("expect_http"):

@@ -12,14 +12,33 @@ Create or edit Word documents (`.docx`) and Excel workbooks (`.xlsx`) using natu
 
 ![docx-builder architecture](docs/architecture.png)
 
-`docx-builder` splits responsibilities across two processes inside a single unprivileged container (or host):
+`docx-builder` splits responsibilities between a parent process and a confined child process. By default both run inside a single unprivileged container (or host):
 
-1. **Parent process (`agent_server.py`)** — stdlib-only HTTP server and job orchestrator. It handles Bearer auth, validates uploaded zip files, manages job state/TTL cleanup, serves the test Web UI (`ui/index.html`), and retains outbound network access to talk to the configured LLM backend (`anthropic`, `openai`, `agy-cli`, `claude-cli`, or `mock`).
+1. **Parent process (`agent_server.py`)** — stdlib-only HTTP server and job orchestrator. It handles Bearer auth (per-tenant tokens), validates uploaded zip files, manages job state/TTL cleanup, serves the test Web UI (`ui/index.html`), and retains outbound network access to talk to the configured LLM backend (`anthropic`, `openai`, `agy-cli`, `claude-cli`, or `mock`).
 2. **Confined child process (`sandbox_run.py`)** — spawned fresh for every `run_python(code)` call. Before executing a single line of model-generated code, it irreversibly locks itself down with a clean environment, `rlimits`, **Landlock LSM** (filesystem allow-list + TCP/signal scoping), and a hand-built **seccomp-bpf** filter (blocking all sockets including `AF_UNIX`, `io_uring`, namespaces, `ptrace`, and `mount`).
+
+### Scaling Out: Roles and Backends
+
+The same image runs in four roles (`ROLE`), and job state, files and the work queue come from a pluggable backend (`BACKEND`). Details and design rationale are in [docs/scaling-plan.md](docs/scaling-plan.md).
+
+| `ROLE` | Does | Holds |
+|---|---|---|
+| `all` *(default)* | API + worker + local sandbox in one process | API token, LLM keys |
+| `api` | HTTP API, admission control, janitor (leader-elected) | API tokens; no LLM keys |
+| `worker` | Leases jobs, runs the LLM loop, checkpoints after every step | LLM keys; no inbound API |
+| `executor` | Runs `run_python` code in the sandbox (`POST /run`) | Nothing: no secrets, no egress needed |
+
+| `BACKEND` | Queue | Job state | Files |
+|---|---|---|---|
+| `local` *(default)* | In-memory, fair (priority + tenant round-robin) | JSON files in `DATA_DIR/state` (survive restarts) | `DATA_DIR/blobs` |
+| `redis` | Redis Streams + consumer group, leases via pending entries, `XAUTOCLAIM` reclaim | Redis (compare-and-set via `WATCH`) | Shared volume (`BLOB_DIR`) |
+| `azure` | Azure Storage Queues (visibility timeout = lease, poison queue) | Blob Storage with ETag compare-and-set | Blob Storage (optional SAS download redirect) |
+
+Jobs survive restarts and crashed workers: every LLM turn and step is checkpointed (transcript + `out/` snapshot), leases are extended by a heartbeat, and a job whose worker dies is resumed by another worker from its last checkpoint. `SIGTERM` drains a worker gracefully. LLM waits do not hold sandbox slots (`LLM_CONCURRENCY` vs `SANDBOX_SLOTS`), tenants are capped and served round-robin, and `POST /jobs` answers `429` + `Retry-After` when the queue is full. Deployment examples: [deploy/docker-compose.redis.yml](deploy/docker-compose.redis.yml) (nginx, 2 API, 2 workers, Redis, isolated executor), [deploy/k8s/docx-builder.yaml](deploy/k8s/docx-builder.yaml) (KEDA, executor `NetworkPolicy`), [deploy/azure/main.bicep](deploy/azure/main.bicep) (Container Apps, managed identity, queue-scaled workers), and a Grafana dashboard in [deploy/grafana/](deploy/grafana/).
 
 ### Trust Boundaries
 
-- **Client → Server:** Authenticated via `API_TOKEN` (constant-time HMAC comparison); request and upload sizes are bounded.
+- **Client → Server:** Authenticated via `API_TOKEN` or per-tenant `API_TOKENS` (constant-time comparison); a tenant only sees its own jobs; request and upload sizes and queue admission are bounded.
 - **Uploaded document & LLM → Sandbox:** Uploaded document text is treated strictly as untrusted data (extracted inside the sandbox and JSON-escaped inside `<document>` tags). Model-generated code never runs in the parent process.
 - **Sandbox → Container/Host:** Enforced by the Linux kernel (Landlock + seccomp-bpf + rlimits + process-group `SIGKILL`). Even if a prompt-injected document hijacks the model, the script has no network, no secrets, and cannot read `/app`, `/etc`, `/proc`, or `$HOME`.
 
@@ -124,10 +143,14 @@ All `/jobs` endpoints require `Authorization: Bearer <API_TOKEN>`.
 | Method & Path | Auth | Description |
 |---|---|---|
 | `GET /` | No | Zero-dependency test web UI ([ui/index.html](ui/index.html)) |
-| `GET /healthz` | No | Returns `{"ok": true, "provider": "...", "max_steps": ...}` |
-| `POST /jobs` | Yes | Create a job (`application/json` or `multipart/form-data`) → `202 {"id", "status": "queued"}` |
-| `GET /jobs/{id}` | Yes | Job status (`queued` / `running` / `done` / `failed`), token usage, summary, and step/sandbox logs |
-| `GET /jobs/{id}/result` | Yes | Download the generated `.docx` (`409` if not done yet) |
+| `GET /healthz` | No | Liveness: `{"ok": true, "provider": "...", "max_steps": ..., "role": "..."}` |
+| `GET /readyz` | No | Readiness: `503` while draining or when the backend is unreachable |
+| `GET /metrics` | No | Prometheus text: queue depth, queue wait, LLM/sandbox latency, slot use, settled jobs by status, resumes, `429`s |
+| `POST /jobs` | Yes | Create a job (`application/json` or `multipart/form-data`) → `202 {"id", "status": "queued"}`; `429` + `Retry-After` when the queue or the tenant's active jobs are at their limit; `503` while draining |
+| `GET /jobs` | Yes | The caller's jobs (`?status=dead` etc.), newest first, max 100 |
+| `GET /jobs/{id}` | Yes | Job status (`queued` / `running` / `done` / `failed` / `dead` / `cancelled`), attempt, timestamps, deadline, token usage, summary, and step/sandbox logs |
+| `GET /jobs/{id}/result` | Yes | Download the generated file (`409` if not done yet; `302` to a short-lived URL with `RESULT_REDIRECT=1` on Azure) |
+| `DELETE /jobs/{id}` | Yes | Cancel: a queued job is cancelled at once, a running job at its next step boundary |
 
 ### Example Requests
 
@@ -174,16 +197,41 @@ Settings can be passed as environment variables or as `KEY=VALUE` lines in `$ENV
 
 | Variable | Default | Description |
 |---|---|---|
-| `API_TOKEN` | *(required unless `ALLOW_NO_AUTH=1`)* | Bearer token for `/jobs` endpoints |
-| `ALLOW_NO_AUTH` | `0` | Set to `1` (with `API_TOKEN` unset) to disable auth for localhost-only dev (`127.0.0.1`) |
+| `API_TOKEN` | *(required unless `ALLOW_NO_AUTH=1`)* | Bearer token for `/jobs` endpoints (tenant `default`) |
+| `API_TOKENS`, `API_TOKENS_FILE` | *(empty)* | Per-tenant tokens: `tok1:alice,tok2:bob`, or a file with `token tenant` lines |
+| `ALLOW_NO_AUTH` | `0` | Set to `1` (with no tokens) to disable auth for localhost-only dev (`127.0.0.1`) |
 | `PORT` | `8000` | HTTP listen port |
-| `DATA_DIR` | system temp dir | Parent directory for per-job `in/` and `out/` folders |
-| `JOB_TTL` | `3600` | Seconds before finished jobs and their files are deleted |
-| `MAX_CONCURRENT_JOBS` | `2` | Maximum jobs running simultaneously |
+| `DATA_DIR` | `<tmp>/docx-agent` | Local state (`state/`, `blobs/` with `BACKEND=local`) and scratch (`work/`) |
+| `JOB_TTL` | `3600` | Seconds after a job *finishes* before it and its files are deleted |
 | `MAX_UPLOAD_MB` | `20` | Maximum size of one uploaded file |
 | `MAX_FILES` | `6` | Maximum number of uploaded files per job |
 | `MAX_TOTAL_UPLOAD_MB` | `50` | Maximum total size of all uploaded files per job |
 | `MAX_STEPS` | `8` | Maximum LLM turns per job |
+
+### Scaling, Fairness & Durability
+
+| Variable | Default | Description |
+|---|---|---|
+| `ROLE` | `all` | `all`, `api`, `worker`, or `executor` (see [Scaling Out](#scaling-out-roles-and-backends)) |
+| `BACKEND` | `local` | `local`, `redis` (needs `pip install redis`, image `--build-arg EXTRAS=redis`), or `azure` (`EXTRAS=azure`) |
+| `REDIS_URL`, `REDIS_PREFIX` | `redis://127.0.0.1:6379/0`, `docx` | Redis connection and key prefix |
+| `BLOB_DIR` | `DATA_DIR/blobs` | File store for `local`/`redis`; must be a volume shared by all replicas with `redis` |
+| `AZURE_STORAGE_ACCOUNT` / `AZURE_STORAGE_CONNECTION_STRING`, `AZURE_NAME` | — , `docx` | Managed identity (account name) or connection string (Azurite, dev); queue/container name prefix |
+| `LLM_CONCURRENCY` | `8` (or `MAX_CONCURRENT_JOBS`) | Jobs one worker drives at once (mostly waiting on the model) |
+| `SANDBOX_SLOTS` | CPU count | Concurrent sandbox runs per worker/executor (FIFO; held only while code runs) |
+| `MAX_INFLIGHT_PER_TENANT` | `2` | Running jobs per tenant across all workers (others wait, round-robin) |
+| `MAX_ACTIVE_PER_TENANT`, `MAX_QUEUE_DEPTH` | `50`, `200` | Admission limits: beyond them `POST /jobs` returns `429` |
+| `SMALL_JOB_BYTES` | `1048576` | Jobs with at most one upload below this size get priority 0 (served first) |
+| `JOB_DEADLINE_S` | `900` | Wall-clock budget per job from its first start (LLM and sandbox timeouts shrink to fit) |
+| `LEASE_S` | `120` | Queue lease; a heartbeat extends it every `LEASE_S/3`, a dead worker's job is reclaimed after it expires |
+| `MAX_ATTEMPTS`, `RETRY_BASE_S` | `3`, `5` | Transient failures (network, LLM 429/5xx) retry with exponential backoff, then the job is `dead` |
+| `MAX_QUEUE_AGE` | `3600` | Jobs queued longer than this fail |
+| `SHUTDOWN_GRACE_S` | `30` | On `SIGTERM`, running jobs checkpoint and go back to the queue within this time |
+| `JANITOR_INTERVAL` | `60` | Cleanup period (one leader-elected replica does it) |
+| `OUTLINE_BUDGET_BYTES` | `60000` | Byte budget for the `<document>` outline(s); outlines shrink to fit and report what they omitted |
+| `RESULT_REDIRECT` | `0` | `1`: `/result` redirects to a short-lived download URL (Azure SAS) |
+| `EXECUTOR_URL`, `EXECUTOR_TOKEN` | *(empty)* | Run sandboxes on a remote `ROLE=executor` service instead of locally |
+| `EXECUTOR_AUTH` | `token` | `aca-sessions`: the executor is an Azure Container Apps dynamic sessions pool (Entra ID auth, one session per job) |
 
 ### LLM Providers
 
@@ -205,6 +253,8 @@ Settings can be passed as environment variables or as `KEY=VALUE` lines in `$ENV
 | `SANDBOX_TIMEOUT` | `60` | Wall-clock and CPU limit (seconds) per script execution |
 | `SANDBOX_MEM_MB` | `1024` | `RLIMIT_AS` memory cap (MiB) per process |
 | `SANDBOX_EXTRA_RO` | *(empty)* | Extra `:`-separated read-only paths for the sandbox (e.g. `/nix/store` on NixOS) |
+| `SANDBOX_UID_BASE` | `61000` | When running as root: sandbox slot *n* runs as uid `SANDBOX_UID_BASE + n` (no shared process budget or signals between runs) |
+| `SANDBOX_CGROUP` | *(empty)* | Delegated cgroup-v2 directory: each run gets a child cgroup with `memory.max`, `pids.max`, `cpu.max` for its whole process tree |
 | `HELPERS_DIR` | `./sandbox_lib` | Directory mounted read-only containing `docxhelpers.py` |
 
 ---
@@ -216,8 +266,8 @@ Settings can be passed as environment variables or as `KEY=VALUE` lines in `$ENV
 | Layer | Protection |
 |---|---|
 | **Clean environment** | Runs `python -I -B` in a new session with stdin `/dev/null` and only `PATH`, `HOME`, `TMPDIR`, `LANG`, `INPUT_DIR`, `OUTPUT_DIR`. No host env vars or secrets. |
-| **Resource limits** | Caps virtual memory (`RLIMIT_AS`), CPU time, per-file size (`RLIMIT_FSIZE`), process count (`RLIMIT_NPROC`), open files (`RLIMIT_NOFILE`), and disables core dumps (`CORE=0`). |
-| **Landlock LSM** *(kernel ≥ 5.13)* | Strict filesystem allow-list: **read+exec** for Python runtime, system libs, `sandbox_lib`, and the job's `in/` dir; **read+write** (no exec, no symlinks/FIFOs/devices) for `out/` and a private temp dir. Everything else (`/etc`, `/proc`, `/app`, `$HOME`, `/bin/sh`) is denied. ABI 4+ also denies TCP bind/connect; ABI 6+ scopes signals and abstract UNIX sockets. Refuses to run without Landlock unless `--allow-no-landlock` is passed. |
+| **Resource limits** | Caps virtual memory (`RLIMIT_AS`), CPU time, per-file size (`RLIMIT_FSIZE`), process count (`RLIMIT_NPROC`, counted on top of what the uid already runs, so busy hosts or other jobs cannot starve a run), open files (`RLIMIT_NOFILE`), and disables core dumps (`CORE=0`). A watchdog kills the run when its writable dirs exceed a byte or entry budget. Optional per-run cgroup v2 limits cap memory, tasks and CPU for the whole tree. |
+| **Landlock LSM** *(kernel ≥ 5.13)* | Strict filesystem allow-list: **read+exec** for Python runtime, system libs, `sandbox_lib`, and the job's `in/` dir; **read+write** (no exec, no symlinks/FIFOs/devices) for `out/` and a private temp dir. Everything else (`/etc`, `/proc`, `/app`, `$HOME`, `/bin/sh`) is denied. ABI 4+ also denies TCP bind/connect; ABI 6+ scopes signals and abstract UNIX sockets (below ABI 6, seccomp denies `kill`/`tgkill`/`pidfd_*` instead, because the sandbox may share the server's uid). Refuses to run without Landlock unless `--allow-no-landlock` is passed, and then also refuses to run as the server's own uid unless `--allow-same-uid` is given. |
 | **seccomp-bpf** | Hand-assembled BPF filter verifying architecture (`x86_64`/`aarch64`, kills `x32`). Denies `socket()` for **all** families including `AF_UNIX` (blocks mounted sockets like `docker.sock` or local proxies; `socketpair(AF_UNIX)` stays allowed for `multiprocessing`). Denies `io_uring_*`, `ptrace`, `process_vm_*`, `mount*`, `unshare`, `setns`, namespace flags in `clone`, `bpf`, `keyctl`, `userfaultfd`, `setsid`, `setpgid`, module/kexec syscalls, and returns `ENOSYS` for `clone3` so glibc falls back to `clone`. |
 | **Timeout & cleanup** | Kills the entire process group with `SIGKILL` after timeout *or* normal completion (reaping any background child processes). Caps captured stdout/stderr. |
 | **Output validation** | Rejects non-regular files (symlinks, FIFOs, devices), enforces total size limits, and checks every `.docx` for valid zip structure, `[Content_Types].xml`, path traversal, macro artifacts (`vbaProject.bin`, `macroEnabled`), and streaming uncompressed size (zip bombs). |
@@ -230,7 +280,7 @@ You can use `sandbox_run.py` directly outside the agent server:
 
 ```bash
 python3 sandbox_run.py job.py --input in/ --output out/ \
-  [--timeout 30 --mem-mb 1024 --fsize-mb 50 --nproc 64 --ro /extra/path]
+  [--timeout 30 --mem-mb 1024 --fsize-mb 50 --nproc 64 --disk-mb 200 --ro /extra/path --cgroup /sys/fs/cgroup/...]
 ```
 
 Or from Python:
@@ -243,8 +293,8 @@ result = sandbox_run.run(code, in_dir, out_dir, timeout=30)
 ### Operational Notes & Limitations
 
 - **Keep secrets out of Python's prefix:** The sandbox can read the Python interpreter's prefix and `site-packages`. Keep the agent code and secrets outside them (e.g. in `/app` or a separate mounted path).
-- **Root containers:** If the container runs as UID `0`, the sandbox drops to UID `65534` (`nobody`); ensure the input directory is readable by it.
-- **Process & disk accounting:** `RLIMIT_AS` and `RLIMIT_CPU` apply per process (not per process tree), `RLIMIT_NPROC` counts all tasks of the container UID, and `RLIMIT_FSIZE` is per file. For strict multi-tenant hard totals, pair with cgroup v2 limits, a tmpfs/quota mount, or a separate executor pod.
+- **Root containers:** If the container runs as UID `0`, each sandbox slot drops to its own UID (`SANDBOX_UID_BASE + slot`, standalone: `65534`); ensure the input directory is readable by it.
+- **Process & disk accounting:** `RLIMIT_AS` and `RLIMIT_CPU` apply per process (not per process tree) and `RLIMIT_FSIZE` is per file. For hard totals per run use `SANDBOX_CGROUP` (delegated cgroup v2), and give `DATA_DIR`/the executor's `/tmp` a size-capped tmpfs or `emptyDir`; or run the `executor` role in its own pod.
 - **NixOS hosts (outside Docker):** Pass `--ro /nix/store` or set `SANDBOX_EXTRA_RO=/nix/store`.
 
 ---
@@ -253,11 +303,29 @@ result = sandbox_run.run(code, in_dir, out_dir, timeout=30)
 
 ### 1. Sandbox Security Tests
 
-Verifies filesystem isolation, secret blocking, network denial, subprocess confinement, escape syscalls, fork bombs, memory/CPU/file-size limits, and macro rejection (12/12 pass in default Docker, Kubernetes-restricted flags `--cap-drop ALL --security-opt no-new-privileges --read-only`, and `--user 0`; see [docs/test-results.txt](docs/test-results.txt)):
+Verifies filesystem isolation, secret blocking, network denial, subprocess confinement, escape syscalls, signal filtering, fork bombs, memory/CPU/file-size/file-count limits, the relative process budget, and macro rejection (16/16 pass in default Docker; see [docs/test-results.txt](docs/test-results.txt)). The same cases also run through a remote executor container:
 
 ```bash
 docker run --rm docx-builder python test_sandbox.py
+# through a ROLE=executor container (read-only root, tmpfs scratch)
+docker network create sbx && docker run -d --name ex --network sbx -e ROLE=executor -e EXECUTOR_TOKEN=tok \
+  --read-only --tmpfs /tmp:size=1g docx-builder
+docker run --rm --network sbx -e SANDBOX_EXECUTOR_URL=http://ex:8000 -e SANDBOX_EXECUTOR_TOKEN=tok docx-builder python test_sandbox.py
 ```
+
+### 1b. Scaling, Durability & Backend Tests (pytest)
+
+Contract tests run every backend (`local`, real `redis-server`, Azurite for Azure Storage); scheduling tests cover slot starvation, tenant fairness, admission, deadlines, retries/dead-lettering and drain/resume; chaos tests `kill -9` servers and workers and check that jobs resume from their checkpoint without paying for completed LLM turns again:
+
+```bash
+pip install pytest redis azure-storage-queue azure-storage-blob azure-identity python-docx openpyxl
+nix-shell -p redis azurite   # or set REDIS_URL / AZURE_STORAGE_CONNECTION_STRING; otherwise those tests skip
+pytest -q                    # on NixOS hosts: SANDBOX_EXTRA_RO=/nix/store pytest -q
+# per-run cgroup limits need a delegated cgroup:
+systemd-run --user --scope -p Delegate=yes env SANDBOX_CGROUP_DELEGATED=1 pytest -q tests/test_executor.py -k cgroup
+```
+
+Lint and complexity gates: `ruff check .` and `flake8 .` (McCabe complexity ≤ 10).
 
 ### 2. Helper & Check Self-Tests + Offline Scenario Suite
 
@@ -299,8 +367,14 @@ nix-shell -p 'python3.withPackages(ps: [ps.python-docx])' --run \
 ## Project Layout
 
 ```text
-sandbox_run.py          In-container Linux sandbox (Landlock + seccomp-bpf + rlimits + zip validation)
-agent_server.py         Zero-dependency REST API, agent loop, LLM provider adapters, static UI server
+sandbox_run.py          In-container Linux sandbox (Landlock + seccomp-bpf + rlimits + cgroups + zip validation)
+agent_server.py         REST API, roles (all/api/worker/executor), admission control, janitor, graceful shutdown
+worker.py               Job leasing, LLM agent loop, heartbeat, checkpoints/resume, retries, deadlines
+executor.py             Sandbox executors: local FIFO slots, remote HTTP executor (+ ACA dynamic sessions), executor API
+llm.py                  LLM provider adapters (Anthropic, OpenAI-compatible, claude-cli, agy-cli) with checkpoint state
+jobs/                   Backends: local (files + memory queue), redis (Streams), azure (Storage Queue + Blob)
+obs.py, formats.py      Prometheus metrics + JSON logs; supported formats
+deploy/                 docker-compose (Redis, nginx, executor), Kubernetes + KEDA, Azure Bicep, Grafana dashboard
 sandbox_lib/
   docxhelpers.py        Preloaded python-docx / OOXML helpers (run-safe replace, TOC, comments, revisions, etc.)
   xlsxhelpers.py        Preloaded openpyxl helpers (styled headers, formulas, tables, charts, conditional formatting)
@@ -314,14 +388,19 @@ tests/
   fixtures.py           Programmatic .docx fixture generator (no binaries in git)
   run_scenarios.py      End-to-end scenario runner with model escalation
   fake_llm_api.py       Offline fake Anthropic/OpenAI endpoint for adapter testing
+  test_backends.py      Queue/store/blob contract tests for local, Redis and Azure (Azurite)
+  test_scaling.py       Scheduling, fairness, admission, deadlines, retries, drain/resume, prompt escaping
+  test_chaos.py         Process-level crash/drain/multi-replica reclaim and split-executor tests
+  test_executor.py      Remote executor protocol (token and ACA sessions) and cgroup limits
   scenarios/            42 JSON scenario definitions (+8 xlsx) with canned mock scripts
-test_sandbox.py         12-case sandbox escape & resource-limit test suite
+test_sandbox.py         16-case sandbox escape & resource-limit test suite (also via a remote executor)
 docs/
   architecture.png      Rendered architecture & trust-boundary diagram
   architecture.drawio   Editable diagrams.net source for the architecture diagram
   flow.png              Rendered end-to-end request, sandbox & agentic flow diagram
   flow.drawio           Editable diagrams.net source for the flow diagram
   plan.md, spec.md      Design plan, requirements, API contract, and threat model
+  scaling-plan.md       Durable jobs, horizontal scaling, external queues, executor fairness (implemented)
 ```
 
 ## License

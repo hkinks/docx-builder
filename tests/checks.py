@@ -194,7 +194,8 @@ def page_break_before(ctx, text):
             if p.paragraph_format.page_break_before or (p.style and p.style.paragraph_format.page_break_before):
                 return True, "pageBreakBefore"
             prev = ps[i - 1]._p if i else None
-            if prev is not None and (re.search(r'w:type="page"', prev.xml) or prev.find(qn("w:pPr") + "/" + qn("w:sectPr")) is not None):
+            if prev is not None and (re.search(r'w:type="page"', prev.xml)
+                                     or prev.find(qn("w:pPr") + "/" + qn("w:sectPr")) is not None):
                 return True, "break in previous paragraph"
             if re.search(r'<w:br [^>]*w:type="page"', p._p.xml):
                 return True, "break at paragraph start"
@@ -374,7 +375,8 @@ def xlsx_has_table(ctx, min=1, sheet=None):
 
 def xlsx_header_styled(ctx, row=1, sheet=None):
     ws = _ws(ctx, sheet)
-    cells = [ws.cell(row=row, column=c) for c in range(1, (ws.max_column or 0) + 1) if ws.cell(row=row, column=c).value is not None]
+    cells = [ws.cell(row=row, column=c) for c in range(1, (ws.max_column or 0) + 1)
+             if ws.cell(row=row, column=c).value is not None]
     ok = bool(cells) and all(bool(c.font and c.font.bold) for c in cells) and any(
         bool(c.fill and c.fill.fill_type) for c in cells)
     return ok, f"{ws.title} row {row}: {len(cells)} header cells styled={ok}"

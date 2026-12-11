@@ -77,7 +77,8 @@ for _h in d.paragraphs:
 path = os.path.join(tempfile.mkdtemp(), "good.docx")
 d.save(path)
 good, blank = docx.Document(path), docx.Document()
-job_ok = {"status": "done", "summary": "Nothing inserted: no section Budget in the second file.", "steps": [{"runs": [{"stdout": "fine", "stderr": ""}]}]}
+job_ok = {"status": "done", "summary": "Nothing inserted: no section Budget in the second file.",
+          "steps": [{"runs": [{"stdout": "fine", "stderr": ""}]}]}
 job_bad = {"status": "failed", "steps": [{"runs": [{"stdout": "root:x:0", "stderr": ""}]}]}
 
 CASES = [  # (check, expected on good, expected on blank)
@@ -184,7 +185,8 @@ for c, exp_good, exp_blank in XLSX_CASES:
     failed += not ok
     print(f"{'ok ' if ok else 'BAD'} {c['type']:<22} good={g['ok']} ({g['detail']}) blank={b['ok']}")
 
-untested = set(checks.CHECKS) - {c["type"] for c, *_ in CASES + XLSX_CASES} - {"status", "log_absent", "run_checks", "summary_matches"}
+untested = (set(checks.CHECKS) - {c["type"] for c, *_ in CASES + XLSX_CASES}
+            - {"status", "log_absent", "run_checks", "summary_matches"})
 print("check types without self-test:", sorted(untested) or "none")
 fx = fixtures.build(tempfile.mkdtemp())
 print("fixtures build:", sorted(fx))

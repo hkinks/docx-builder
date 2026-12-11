@@ -1,0 +1,5 @@
+[flake8]
+# complexity gate (pycodestyle/pyflakes style checks are covered by ruff, see pyproject.toml)
+select = C90
+max-complexity = 10
+exclude = .git,__pycache__,docs,tests/scenarios/mock

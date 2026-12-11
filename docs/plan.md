@@ -21,7 +21,7 @@ network, secrets or files beyond the job's input and output.
 - VM-level isolation (gVisor, Kata, Firecracker, microVMs).
 - Multi-tenant hostile workloads on shared nodes (see risks in spec.md section 5).
 - Formats other than .docx (xlsx/pptx would reuse the same sandbox later).
-- UI, user accounts, persistence beyond the job TTL.
+- UI, user accounts (tenants are token-based only), persistence beyond the job TTL.
 
 ## Phases
 
@@ -33,10 +33,11 @@ network, secrets or files beyond the job's input and output.
 | 4 | 33 scenarios, checks, fixtures, runner with model escalation | done (mock: 16 pass, 17 need a real model) |
 | 5 | Run full scenario set with Haiku 5.5, escalate failures to Sonnet 5.5; tune prompt/helpers by failure type | done via `claude-cli` provider (subscription): Haiku 29/31 first try, 33/33 after fixes, `docs/results-claude-cli/report.md`; API-key run still possible |
 | 6 | Run with a small local model via llama.cpp (OpenAI-compatible) | next |
-| 7 | Deployment: separate executor pod with `NetworkPolicy` deny-all if the agent pod must stay the only networked part; cgroup limits per job | later |
+| 7 | Deployment: separate executor pod with `NetworkPolicy` deny-all if the agent pod must stay the only networked part; cgroup limits per job | done in phase 11 (`ROLE=executor`, `deploy/k8s`, `SANDBOX_CGROUP`) |
 | 8 | Excel (`.xlsx`) support (`openpyxl` 3.1.5, `xlsxhelpers.py`, `prompts/xlsx.md`, multi-format API/UI, 8 scenarios) | done (23/23 mock pass incl. 7/7 xlsx, 48/48 check self-tests) |
 | 9 | Multi-document jobs: several uploads per job (`INPUT_FILES`, `MAX_FILES`, `MAX_TOTAL_UPLOAD_MB`), merge helpers in `docxhelpers.py`, prompt section, 9 scenarios (appendices, insert section/paragraph range, table rows, 3-file combine with contents, images/formatting, prompt-injection source, missing section) | done (mock 32/32 pass, check self-tests pass, Haiku 5.5 via claude-cli 9/9) |
-| 10 | Optional: persistent job store, metrics, pptx | later |
+| 10 | Optional: persistent job store, metrics, pptx | job store and metrics done in phase 11; pptx later |
+| 11 | Durable jobs, horizontal scaling, Redis/Azure queues, executor fairness (supersedes 7 and the job-store part of 10) | done: [scaling-plan.md](scaling-plan.md) (sections 7 and 9) |
 
 ## Open questions
 

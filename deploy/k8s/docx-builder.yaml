@@ -1,0 +1,129 @@
+# docx-builder on Kubernetes with BACKEND=redis (docs/scaling-plan.md sections 4 to 6).
+# Expects: Secret docx-secrets (API_TOKEN, EXECUTOR_TOKEN, REDIS_URL), Secret docx-llm (LLM env, e.g.
+# ANTHROPIC_API_KEY), a ReadWriteMany PVC docx-blobs, and KEDA installed for worker autoscaling.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: docx-api, labels: {app: docx, role: api}}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: docx, role: api}}
+  template:
+    metadata: {labels: {app: docx, role: api}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: api
+          image: docx-builder:latest
+          env:
+            - {name: ROLE, value: api}
+            - {name: BACKEND, value: redis}
+            - {name: BLOB_DIR, value: /data/blobs}
+            - {name: ENV_FILE, value: /nonexistent}
+            - {name: API_TOKEN, valueFrom: {secretKeyRef: {name: docx-secrets, key: API_TOKEN}}}
+            - {name: REDIS_URL, valueFrom: {secretKeyRef: {name: docx-secrets, key: REDIS_URL}}}
+          ports: [{containerPort: 8000}]
+          readinessProbe: {httpGet: {path: /readyz, port: 8000}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /healthz, port: 8000}, periodSeconds: 20}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 512Mi}}
+          volumeMounts: [{name: blobs, mountPath: /data/blobs}, {name: tmp, mountPath: /tmp}]
+      volumes:
+        - {name: blobs, persistentVolumeClaim: {claimName: docx-blobs}}
+        - {name: tmp, emptyDir: {sizeLimit: 1Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: docx-worker, labels: {app: docx, role: worker}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: docx, role: worker}}
+  template:
+    metadata: {labels: {app: docx, role: worker}}
+    spec:
+      terminationGracePeriodSeconds: 60   # >= SHUTDOWN_GRACE_S: SIGTERM drains and checkpoints
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: worker
+          image: docx-builder:latest
+          envFrom: [{secretRef: {name: docx-llm}}]
+          env:
+            - {name: ROLE, value: worker}
+            - {name: BACKEND, value: redis}
+            - {name: BLOB_DIR, value: /data/blobs}
+            - {name: ENV_FILE, value: /nonexistent}
+            - {name: LLM_CONCURRENCY, value: "8"}
+            - {name: SHUTDOWN_GRACE_S, value: "45"}
+            - {name: EXECUTOR_URL, value: "http://docx-executor:8000"}
+            - {name: EXECUTOR_TOKEN, valueFrom: {secretKeyRef: {name: docx-secrets, key: EXECUTOR_TOKEN}}}
+            - {name: REDIS_URL, valueFrom: {secretKeyRef: {name: docx-secrets, key: REDIS_URL}}}
+          readinessProbe: {httpGet: {path: /readyz, port: 8000}, periodSeconds: 10}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: 200m, memory: 512Mi}, limits: {memory: 1Gi}}
+          volumeMounts: [{name: blobs, mountPath: /data/blobs}, {name: tmp, mountPath: /tmp}]
+      volumes:
+        - {name: blobs, persistentVolumeClaim: {claimName: docx-blobs}}
+        - {name: tmp, emptyDir: {sizeLimit: 2Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: docx-executor, labels: {app: docx, role: executor}}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: docx, role: executor}}
+  template:
+    metadata: {labels: {app: docx, role: executor}}
+    spec:
+      automountServiceAccountToken: false   # nothing in this pod may talk to the cluster API
+      enableServiceLinks: false
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: executor
+          image: docx-builder:latest
+          env:
+            - {name: ROLE, value: executor}
+            - {name: ENV_FILE, value: /nonexistent}
+            - {name: SANDBOX_SLOTS, value: "4"}
+            - {name: EXECUTOR_TOKEN, valueFrom: {secretKeyRef: {name: docx-secrets, key: EXECUTOR_TOKEN}}}
+          ports: [{containerPort: 8000}]
+          readinessProbe: {httpGet: {path: /readyz, port: 8000}, periodSeconds: 5}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          resources: {requests: {cpu: "2", memory: 2Gi}, limits: {cpu: "4", memory: 6Gi}}   # pod-level hard totals
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes:
+        - {name: tmp, emptyDir: {medium: Memory, sizeLimit: 2Gi}}   # job scratch with a hard size cap
+---
+apiVersion: v1
+kind: Service
+metadata: {name: docx-api}
+spec: {selector: {app: docx, role: api}, ports: [{port: 80, targetPort: 8000}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: docx-executor}
+spec: {selector: {app: docx, role: executor}, ports: [{port: 8000, targetPort: 8000}]}
+---
+# Executor: reachable only from workers, and no egress at all (not even DNS).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: docx-executor-isolation}
+spec:
+  podSelector: {matchLabels: {app: docx, role: executor}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: docx, role: worker}}}]
+      ports: [{port: 8000}]
+  egress: []
+---
+# Scale workers on queue backlog (pending + lag in both priority streams).
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: {name: docx-worker}
+spec:
+  scaleTargetRef: {name: docx-worker}
+  minReplicaCount: 1
+  maxReplicaCount: 20
+  triggers:
+    - type: redis-streams
+      metadata: {addressFromEnv: REDIS_ADDRESS, stream: "docx:q:p0", consumerGroup: workers, lagCount: "4"}
+    - type: redis-streams
+      metadata: {addressFromEnv: REDIS_ADDRESS, stream: "docx:q:p1", consumerGroup: workers, lagCount: "4"}

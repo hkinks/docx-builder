@@ -1,0 +1,35 @@
+[project]
+name = "docx-builder"
+version = "0.3.0"
+requires-python = ">=3.11"
+description = "LLM-driven .docx/.xlsx builder with a Landlock/seccomp sandbox and pluggable job backends"
+
+[project.optional-dependencies]
+redis = ["redis>=5,<9"]
+azure = ["azure-storage-queue>=12.13", "azure-storage-blob>=12.27", "azure-identity>=1.25"]
+dev = ["pytest", "ruff", "flake8", "python-docx==1.2.0", "openpyxl==3.1.5", "lxml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# test_checks.py and ../test_sandbox.py are standalone scripts (python tests/test_checks.py, python test_sandbox.py)
+addopts = "--ignore=tests/test_checks.py -p no:cacheprovider"
+
+[tool.ruff]
+line-length = 130
+target-version = "py311"
+extend-exclude = ["docs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "C90"]
+# Deliberate compact style of this repo: several stdlib imports per line and short `a; b` statements.
+ignore = ["E401", "E702"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.per-file-ignores]
+# Mock scripts are model-written snippets: the sandbox preamble defines OUTPUT_DOCX etc.; imports follow code.
+"tests/scenarios/mock/*.py" = ["F821", "E402", "F401", "F403", "F405"]
+# Self-test script imports the helpers with `*` (as the model's preamble would) after a sys.path change.
+"tests/test_checks.py" = ["F403", "F405", "E402"]
+"tests/run_scenarios.py" = ["E402"]

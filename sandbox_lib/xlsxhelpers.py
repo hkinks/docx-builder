@@ -204,9 +204,22 @@ def set_print_setup(ws, landscape=False, fit_to_page=True):
         ws.page_setup.fitToHeight = 0
 
 
-def outline(path, max_sheets=20, max_rows=30, max_cols=20, max_cell=60):
-    """Compact JSON-able description of an .xlsx workbook (used by the server as model context)."""
+def outline(path, max_sheets=20, max_rows=30, max_cols=20, max_cell=60, max_bytes=None):
+    """Compact JSON-able description of an .xlsx workbook (used by the server as model context).
+    max_bytes: shrink to fit (fewer preview rows per sheet, then sheets dropped and counted)."""
+    import json
     wb = openpyxl.load_workbook(path, data_only=False)
+    result = _outline(wb, max_sheets, max_rows, max_cols, max_cell)
+    while max_bytes and max_rows > 1 and len(json.dumps(result, ensure_ascii=True)) > max_bytes:
+        max_rows //= 2
+        result = _outline(wb, max_sheets, max_rows, max_cols, max_cell)
+    while max_bytes and result["sheets"] and len(json.dumps(result, ensure_ascii=True)) > max_bytes:
+        result["sheets"].pop()
+        result["omitted_sheets"] = result.get("omitted_sheets", 0) + 1
+    return result
+
+
+def _outline(wb, max_sheets, max_rows, max_cols, max_cell):
     sheets = []
     for name in wb.sheetnames[:max_sheets]:
         ws = wb[name]

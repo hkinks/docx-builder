@@ -287,13 +287,64 @@ def _copy_numbering(src_doc, dest_doc, num_id, cache):
     return new_num_id
 
 
+def _strip_unportable(el):
+    """Section breaks, bookmarks and comment anchors would dangle in the destination: drop them."""
+    for tag in ("w:sectPr", "w:bookmarkStart", "w:bookmarkEnd", "w:commentRangeStart", "w:commentRangeEnd"):
+        for e in list(el.iter(qn(tag))):
+            if e is not el and e.getparent() is not None:
+                e.getparent().remove(e)
+    for e in list(el.iter(qn("w:commentReference"))):
+        run = e.getparent()
+        run.getparent().remove(run)
+
+
+def _copy_dependencies(el, src_doc, dest_doc, seen_styles, num_cache):
+    for tag in ("w:pStyle", "w:rStyle", "w:tblStyle"):
+        for e in el.iter(qn(tag)):
+            _copy_style(src_doc, dest_doc, e.get(qn("w:val")), seen_styles)
+    for e in el.iter(qn("w:numId")):
+        e.set(qn("w:val"), str(_copy_numbering(src_doc, dest_doc, e.get(qn("w:val")), num_cache)))
+
+
+def _relate(src_doc, dest_doc, rid):
+    """New relationship id in dest for src relationship rid, or None when it cannot be carried over."""
+    from docx.opc.constants import RELATIONSHIP_TYPE as RT
+    rel = src_doc.part.rels.get(rid)
+    if rel is None:
+        return None
+    if rel.is_external:
+        return dest_doc.part.relate_to(rel.target_ref, rel.reltype, is_external=True)
+    if rel.reltype == RT.IMAGE:
+        return dest_doc.part.get_or_add_image(io.BytesIO(rel.target_part.blob))[0]
+    return None  # unsupported relationship (chart, OLE ...)
+
+
+def _relink(el, src_doc, dest_doc, rel_cache):
+    for e in list(el.iter()):
+        for attr in (_R + "embed", _R + "link", _R + "id"):
+            rid = e.get(attr)
+            if rid is None:
+                continue
+            if rid not in rel_cache:
+                rel_cache[rid] = _relate(src_doc, dest_doc, rid)
+            if rel_cache[rid] is not None:
+                e.set(attr, rel_cache[rid])
+            elif e.getparent() is not None:
+                e.getparent().remove(e)
+
+
+def _renumber_drawings(el, doc_pr_ids):
+    for e in el.iter("{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}docPr"):
+        doc_pr_ids.append(max(doc_pr_ids) + 1)
+        e.set("id", str(doc_pr_ids[-1]))
+
+
 def import_blocks(dest_doc, src_doc, blocks, after=None):
     """Copy body blocks (paragraphs/tables of `src_doc`, e.g. from section_blocks/blocks_between/iter_blocks) into
     `dest_doc`, after the block `after` (default: end of the body, before the final section properties).
     Keeps formatting and brings along what the blocks depend on: styles (and their base styles), list numbering,
     images and hyperlinks (re-linked to the destination package). Comments, bookmarks and section breaks inside the
     copied blocks are dropped. Returns the new blocks (Paragraph/Table) in order."""
-    from docx.opc.constants import RELATIONSHIP_TYPE as RT
     from docx.table import Table
     seen_styles, num_cache, rel_cache, new_blocks = set(), {}, {}, []
     body = dest_doc.element.body
@@ -301,42 +352,10 @@ def import_blocks(dest_doc, src_doc, blocks, after=None):
     doc_pr_ids = [int(x) for x in dest_doc.element.xpath("//wp:docPr/@id")] or [0]
     for blk in blocks:
         el = copy.deepcopy(blk._element if hasattr(blk, "_element") else blk)
-        for tag in ("w:sectPr", "w:bookmarkStart", "w:bookmarkEnd", "w:commentRangeStart", "w:commentRangeEnd"):
-            for e in list(el.iter(qn(tag))):
-                if e is not el and e.getparent() is not None:
-                    e.getparent().remove(e)
-        for e in list(el.iter(qn("w:commentReference"))):
-            run = e.getparent()
-            run.getparent().remove(run)
-        for tag in ("w:pStyle", "w:rStyle", "w:tblStyle"):
-            for e in el.iter(qn(tag)):
-                _copy_style(src_doc, dest_doc, e.get(qn("w:val")), seen_styles)
-        for e in el.iter(qn("w:numId")):
-            e.set(qn("w:val"), str(_copy_numbering(src_doc, dest_doc, e.get(qn("w:val")), num_cache)))
-        for e in el.iter():
-            for attr in (_R + "embed", _R + "link", _R + "id"):
-                rid = e.get(attr)
-                if rid is None:
-                    continue
-                if rid not in rel_cache:
-                    rel = src_doc.part.rels.get(rid)
-                    if rel is None:
-                        rel_cache[rid] = None
-                    elif rel.is_external:
-                        rel_cache[rid] = dest_doc.part.relate_to(rel.target_ref, rel.reltype, is_external=True)
-                    elif rel.reltype == RT.IMAGE:
-                        rel_cache[rid] = dest_doc.part.get_or_add_image(io.BytesIO(rel.target_part.blob))[0]
-                    else:
-                        rel_cache[rid] = None            # unsupported relationship (chart, OLE ...)
-                if rel_cache[rid] is None:
-                    par = e.getparent()
-                    if par is not None:
-                        par.remove(e)
-                else:
-                    e.set(attr, rel_cache[rid])
-        for e in el.iter("{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}docPr"):
-            doc_pr_ids.append(max(doc_pr_ids) + 1)
-            e.set("id", str(doc_pr_ids[-1]))
+        _strip_unportable(el)
+        _copy_dependencies(el, src_doc, dest_doc, seen_styles, num_cache)
+        _relink(el, src_doc, dest_doc, rel_cache)
+        _renumber_drawings(el, doc_pr_ids)
         if anchor is not None:
             anchor.addnext(el)
         elif body.sectPr is not None:
@@ -363,8 +382,20 @@ def append_document(dest_doc, src_doc, heading=None, level=1, page_break=True):
     return ([first] if first is not None else []) + new
 
 
-def outline(path, max_items=300, max_text=200):
-    """Compact JSON-able description of a .docx (used by the server as model context)."""
+def fit_outline(result, key, max_bytes):
+    """Drop entries from the end of result[key] until the JSON (ensure_ascii) fits max_bytes; count them."""
+    import json
+    items = result[key]
+    while max_bytes and items and len(json.dumps(result, ensure_ascii=True)) > max_bytes:
+        drop = max(1, len(items) // 4)
+        del items[-drop:]
+        result["omitted_" + key] = result.get("omitted_" + key, 0) + drop
+    return result
+
+
+def outline(path, max_items=300, max_text=200, max_bytes=None):
+    """Compact JSON-able description of a .docx (used by the server as model context).
+    max_bytes: shrink to fit (blocks are dropped from the end and counted in omitted_blocks)."""
     import docx
     doc = docx.Document(path)
     blocks = []
@@ -378,12 +409,13 @@ def outline(path, max_items=300, max_text=200):
         else:
             blocks.append({"i": i, "style": b.style.name, "text": b.text[:max_text]})
     sec = doc.sections[0]
-    return {
+    result = {
         "blocks": blocks,
         "sections": len(doc.sections),
         "orientation": str(sec.orientation), "page_width_cm": round(sec.page_width.cm, 1) if sec.page_width else None,
         "header": [p.text[:max_text] for p in sec.header.paragraphs if p.text],
         "footer": [p.text[:max_text] for p in sec.footer.paragraphs if p.text],
         "comments": len(list(doc.comments)),
-        "paragraph_styles_in_doc": sorted({p.style.name for p in doc.paragraphs}),
+        "paragraph_styles_in_doc": sorted({p.style.name for p in doc.paragraphs})[:50],
     }
+    return fit_outline(result, "blocks", max_bytes)
